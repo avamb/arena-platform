@@ -15,7 +15,7 @@ func TestReadPaymentPage(t *testing.T) {
 		status     int
 		want       payments.PaymentPageState
 	}{
-		{"paid", `{"id":"cs_1","status":"complete","payment_status":"paid","payment_intent":{"id":"pi_1","status":"succeeded"}}`, 200, payments.PaymentPagePaid},
+		{"paid", `{"id":"cs_1","status":"complete","payment_status":"paid","amount_total":5000,"currency":"eur","payment_intent":{"id":"pi_1","status":"succeeded"}}`, 200, payments.PaymentPagePaid},
 		{"complete, money on its way", `{"id":"cs_1","status":"complete","payment_status":"unpaid","payment_intent":{"id":"pi_1","status":"processing"}}`, 200, payments.PaymentPageOpen},
 		{"open", `{"id":"cs_1","status":"open","payment_status":"unpaid"}`, 200, payments.PaymentPageOpen},
 		{"expired", `{"id":"cs_1","status":"expired","payment_status":"unpaid"}`, 200, payments.PaymentPageClosedUnpaid},
@@ -30,8 +30,8 @@ func TestReadPaymentPage(t *testing.T) {
 			}))
 			defer srv.Close()
 			got, err := New(Config{SecretKey: "sk_test", BaseURL: srv.URL}).ReadPaymentPage(t.Context(), "cs_1")
-			if tc.name == "paid" && got.ChargeRef != "pi_1" {
-				t.Fatalf("charge reference = %q", got.ChargeRef)
+			if tc.name == "paid" && (got.ChargeRef != "pi_1" || got.AmountMinor != 5000 || got.Currency != "EUR") {
+				t.Fatalf("paid page = %+v", got)
 			}
 			if got.State != tc.want || (err != nil) != (tc.want == "") {
 				t.Fatalf("= %+v, %v; want %q", got, err, tc.want)

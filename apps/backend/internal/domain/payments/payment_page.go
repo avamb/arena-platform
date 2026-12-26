@@ -1,7 +1,8 @@
 // payment_page.go — asking a provider, by the id arena stored as
 // provider_payment_id, whether money was taken on a payment page. The job
 // payment.unconfirmed_check uses it to notice a paid page whose notification
-// never arrived. Read-only.
+// never arrived, and the buyer's cancel asks it about a page that has ended.
+// Read-only.
 package payments
 
 import (
@@ -32,6 +33,11 @@ type PaymentPage struct {
 	// ChargeRef is the provider's id of the payment on a paid page (what
 	// payment_intents.provider_charge_ref holds): refund events name it.
 	ChargeRef string
+	// AmountMinor and Currency are what a paid page took, when the provider
+	// says so: zero and empty mean that the answer cannot be compared with the
+	// payment arena recorded.
+	AmountMinor int64
+	Currency    string
 }
 
 // ErrNotAPaymentPage: the id is not one of this provider's payment pages, so

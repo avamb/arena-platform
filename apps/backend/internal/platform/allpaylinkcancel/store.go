@@ -49,32 +49,41 @@ const overSQL = `pi.provider = 'allpay'
 		SELECT 1 FROM shop_orders s WHERE s.payment_intent_id = pi.id
 		  AND s.status IN ('cancelled', 'expired') AND s.paid_at IS NULL)))`
 
-// Due implements Store: links of the last 24 hours never asked about, and
-// pending ones whose time has come. The longest waiting one of every
+// Due implements Store: links of the last 7 days never asked about (the worker
+// may have been down), pending ones whose time has come, and links of the last
+// 7 days an earlier version of the job left as final although their payment is
+// still open: already_paid, given up after two hours, or a page AllPay did not
+// know. The longest waiting one of every
 // organization goes first, then the second of each, so a long queue of one
 // organization never fills a pass.
 func (s *PGStore) Due(ctx context.Context, limit, perOrg int) ([]Link, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, org_id, provider_payment_id, checkout_session_id IS NULL, attempts FROM (
+		SELECT id, org_id, provider_payment_id, checkout_session_id IS NULL, hosted_checkout_url IS NOT NULL, attempts FROM (
 			SELECT l.*, row_number() OVER (PARTITION BY org_id ORDER BY due_at, id) AS turn FROM (
-				SELECT pi.id, pi.org_id, pi.provider_payment_id, pi.checkout_session_id, 0 AS attempts, pi.created_at AS due_at
+				SELECT pi.id, pi.org_id, pi.provider_payment_id, pi.checkout_session_id, pi.hosted_checkout_url, 0 AS attempts, pi.created_at AS due_at
 				FROM payment_intents pi
-				WHERE pi.created_at > now() - interval '24 hours'
+				WHERE pi.created_at > now() - interval '7 days'
 				  AND NOT EXISTS (SELECT 1 FROM payment_link_cancellations k WHERE k.payment_intent_id = pi.id)
 				  AND `+overSQL+`
 				UNION ALL
-				SELECT pi.id, pi.org_id, pi.provider_payment_id, pi.checkout_session_id, k.attempts, k.next_attempt_at
+				SELECT pi.id, pi.org_id, pi.provider_payment_id, pi.checkout_session_id, pi.hosted_checkout_url, k.attempts, k.next_attempt_at
 				FROM payment_link_cancellations k JOIN payment_intents pi ON pi.id = k.payment_intent_id
 				WHERE k.outcome = 'pending' AND k.next_attempt_at <= now()
 				  AND `+overSQL+`
+				UNION ALL
+				SELECT pi.id, pi.org_id, pi.provider_payment_id, pi.checkout_session_id, pi.hosted_checkout_url, k.attempts, k.updated_at
+				FROM payment_link_cancellations k JOIN payment_intents pi ON pi.id = k.payment_intent_id
+				WHERE pi.created_at > now() - interval '7 days' AND k.attempts < $3
+				  AND (k.outcome IN ('already_paid', 'gave_up') OR (k.outcome = 'not_found' AND pi.hosted_checkout_url IS NOT NULL))
+				  AND `+overSQL+`
 			) l
-		) q WHERE turn <= $2 ORDER BY turn, due_at, id LIMIT $1`, limit, perOrg)
+		) q WHERE turn <= $2 ORDER BY turn, due_at, id LIMIT $1`, limit, perOrg, MaxAttempts)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Link, error) {
 		var l Link
-		err := row.Scan(&l.PaymentID, &l.OrgID, &l.OrderRef, &l.ShopOnly, &l.Attempts)
+		err := row.Scan(&l.PaymentID, &l.OrgID, &l.OrderRef, &l.ShopOnly, &l.PageKnown, &l.Attempts)
 		return l, err
 	})
 }
@@ -98,7 +107,7 @@ func (s *PGStore) Record(ctx context.Context, paymentID uuid.UUID, r Result) err
 		VALUES ($1, $2, $3, NULLIF($4, ''))
 		ON CONFLICT (payment_intent_id) DO UPDATE SET outcome = EXCLUDED.outcome, attempts = k.attempts + 1,
 			next_attempt_at = EXCLUDED.next_attempt_at, last_error = EXCLUDED.last_error, updated_at = now()
-		WHERE k.outcome = 'pending'`, paymentID, r.Outcome, next, r.LastError)
+		WHERE k.outcome NOT IN ('cancelled', 'already_cancelled')`, paymentID, r.Outcome, next, r.LastError)
 	if err != nil {
 		return fmt.Errorf("allpaylinkcancel: store the outcome: %w", err)
 	}

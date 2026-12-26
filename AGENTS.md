@@ -417,6 +417,7 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * A switched off, incomplete or deleted payment config still processes events its own secret verifies; otherwise the 404 of an unknown id
 * A paid page without a notification: payment.unconfirmed_check only observes (payment_provider_checks, 0265), ops.watchdog alerts; readers implement PaymentPageReader, not AllPay
 * A payment config speaks only for payments of its own mode, test or live (paymentmode, payment_intents.provider_mode, 0265); every path that starts a payment writes gen.PaymentConfigRef
+* The buyer's cancel closes an order only when the provider said nobody paid; silence is 409 with details.reason provider_unreachable (checkout_cancel_ask.go)
 * A new sale and an existing payment choose their payment configuration by two functions; a test config never replaces a live one
 * An operator settles a parked ticket payment with its checkout, order and hold (transition route: tickets or 409), two payments under review do not block each other; /checkout/{id}/complete needs a succeeded payment of that checkout
 * Every handler that applies a payment is built with the shop (httpserver.NewPaymentRecoverer in the worker); goods closed before a payment never answer 500

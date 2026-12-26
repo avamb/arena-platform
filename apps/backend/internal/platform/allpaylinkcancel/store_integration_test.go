@@ -148,7 +148,7 @@ func TestStore_WhichLinksAreOver(t *testing.T) {
 		{"expired", payment{checkout: "expired", hold: "expired", order: "expired"}, true},
 		{"order and hold ended, checkout still open", payment{checkout: "pricing_confirmed", hold: "expired", order: "expired"}, true},
 		{"page address unknown, old enough", payment{noPage: true, age: 5 * time.Minute}, true},
-		{"23 hours old", payment{age: 23 * time.Hour}, true},
+		{"six days old", payment{age: 6 * day}, true},
 
 		{"waiting for payment", payment{checkout: "pricing_confirmed", hold: "active", order: "pending_payment"}, false},
 		{"order cancelled, hold still live", payment{checkout: "pricing_confirmed", hold: "draft"}, false},
@@ -161,7 +161,7 @@ func TestStore_WhichLinksAreOver(t *testing.T) {
 		{"payment already failed", payment{state: "failed"}, false},
 		{"another provider", payment{provider: "stripe"}, false},
 		{"page may still be being created", payment{noPage: true}, false},
-		{"older than a day", payment{age: day + time.Hour}, false},
+		{"older than a week", payment{age: 7*day + time.Hour}, false},
 	}
 	ids := make([]uuid.UUID, len(cases))
 	for i, c := range cases {
@@ -174,7 +174,7 @@ func TestStore_WhichLinksAreOver(t *testing.T) {
 		}
 		still, err := f.store.StillOver(t.Context(), ids[i])
 		// The age only bounds what is listed first, not a link being closed.
-		if want := c.over || c.p.age > day; err != nil || still != want {
+		if want := c.over || c.p.age > 7*day; err != nil || still != want {
 			t.Errorf("%s: still over = %v, %v; want %v", c.name, still, err, want)
 		}
 	}
@@ -183,7 +183,7 @@ func TestStore_WhichLinksAreOver(t *testing.T) {
 func TestStore_RecordAndTurns(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
-	id := f.add(payment{age: 30 * time.Hour}) // only its pending row keeps it listed
+	id := f.add(payment{age: 8 * 24 * time.Hour}) // only its pending row keeps it listed
 	record := func(r allpaylinkcancel.Result) {
 		t.Helper()
 		if err := f.store.Record(ctx, id, r); err != nil {
@@ -230,6 +230,34 @@ func TestStore_RecordAndTurns(t *testing.T) {
 	}
 	if !slices.Equal(orgs, []uuid.UUID{f.org, other.org, f.org}) {
 		t.Errorf("order of organizations = %v; want %s, %s, %s", orgs, f.org, other.org, f.org)
+	}
+}
+
+// Rows an earlier version left as final although the payment is still open are
+// asked about again; a closed link never is.
+func TestStore_OpenPaymentBehindAFinalRow(t *testing.T) {
+	f := newFixture(t)
+	for _, c := range []struct {
+		outcome  string
+		attempts int
+		p        payment
+		due      bool
+	}{
+		{allpaylinkcancel.OutcomeAlreadyPaid, 1, payment{}, true},
+		{allpaylinkcancel.OutcomeGaveUp, 12, payment{}, true},
+		{allpaylinkcancel.OutcomeNotFound, 1, payment{}, true},
+		{allpaylinkcancel.OutcomeAlreadyPaid, 1, payment{state: "succeeded"}, false},
+		{allpaylinkcancel.OutcomeGaveUp, allpaylinkcancel.MaxAttempts, payment{}, false},
+		{allpaylinkcancel.OutcomeNotFound, 1, payment{noPage: true, age: time.Hour}, false},
+		{allpaylinkcancel.OutcomeCancelled, 1, payment{}, false},
+		{allpaylinkcancel.OutcomeAlreadyCancelled, 1, payment{}, false},
+		{allpaylinkcancel.OutcomeAlreadyPaid, 1, payment{age: 8 * 24 * time.Hour}, false},
+	} {
+		id := f.add(c.p)
+		f.exec(`INSERT INTO payment_link_cancellations (payment_intent_id, outcome, attempts) VALUES ($1, $2, $3)`, id, c.outcome, c.attempts)
+		if _, got := f.due()[id]; got != c.due {
+			t.Errorf("%s after %d attempts, %+v: due = %v; want %v", c.outcome, c.attempts, c.p, got, c.due)
+		}
 	}
 }
 

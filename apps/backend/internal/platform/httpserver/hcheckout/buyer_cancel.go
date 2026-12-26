@@ -27,6 +27,9 @@
 //
 // Asking the provider whether the order was paid is the caller's job, done
 // BEFORE this function (a network call never runs inside the transaction).
+// UnpaidAttempts names the attempts the provider answered about; under the
+// locks an attempt it does not name, or one a payment event is moving at this
+// moment, stops the cancel (BuyerCancelPaymentOpen).
 package hcheckout
 
 import (
@@ -70,6 +73,9 @@ const (
 	// BuyerCancelStale: the checkout no longer matches the reservation read
 	// before locking. The caller reports the current public status.
 	BuyerCancelStale BuyerCancelOutcome = "stale"
+	// BuyerCancelPaymentOpen: a payment attempt the caller did not ask about,
+	// or one that is being written now. Nothing was cancelled; ask again.
+	BuyerCancelPaymentOpen BuyerCancelOutcome = "payment_open"
 )
 
 // BuyerCancelInput names the checkout and who asked.
@@ -97,6 +103,11 @@ type BuyerCancelInput struct {
 	// keep the goods of this checkout reserved, as an open attempt otherwise
 	// does (a payment may still be arriving on its page).
 	RefusedPaymentID uuid.UUID
+	// UnpaidAttempts, when not nil, are the payment attempts the provider said
+	// nobody paid: the cancel goes on only when the checkout has no other
+	// attempt that may be paid. nil skips the check (the callers that close a
+	// checkout nobody can pay any more).
+	UnpaidAttempts []uuid.UUID
 	// DeferShopClose requires the caller to close this checkout's shop order
 	// after it finishes the ticket writes of the replacement checkout.
 	DeferShopClose bool
@@ -151,6 +162,31 @@ func releaseHoldIfNotKept(ctx context.Context, txq *gen.Queries, reservationID u
 		return gen.ReservationRow{}, nil
 	}
 	return releaseHoldTx(ctx, txq, reservationID)
+}
+
+// paymentMayStillLand reports whether the locked checkout has a payment attempt
+// that is not failed and either is not in unpaid, or is held by another
+// transaction. The payment webhook locks the attempt first and the checkout
+// second, so the attempts are only TRIED here (SKIP LOCKED): waiting for one
+// under the checkout's lock would be a deadlock. A webhook that comes after
+// this lock waits for the cancel and takes the late-payment path.
+func paymentMayStillLand(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID, unpaid []uuid.UUID) (bool, error) {
+	var open bool
+	if err := tx.QueryRow(ctx, `
+		WITH ours AS (
+			SELECT id, state FROM payment_intents
+			WHERE checkout_session_id = $1 AND id = ANY($2::uuid[])
+			FOR NO KEY UPDATE SKIP LOCKED
+		)
+		SELECT EXISTS (
+			SELECT 1 FROM payment_intents p
+			WHERE p.checkout_session_id = $1 AND p.state <> 'failed'
+			  AND NOT EXISTS (SELECT 1 FROM ours
+				WHERE ours.id = p.id AND ours.state NOT IN ('succeeded', 'manual_review')))`,
+		checkoutID, unpaid).Scan(&open); err != nil {
+		return false, fmt.Errorf("hcheckout: check the payment attempts: %w", err)
+	}
+	return open, nil
 }
 
 // CancelUnpaidCheckoutTx is the transaction body, on the caller's
@@ -238,6 +274,17 @@ func CancelUnpaidCheckoutTx(ctx context.Context, tx pgx.Tx, txq *gen.Queries, au
 		ord.Status != ordering.StatusCancelled):
 		res.Outcome = BuyerCancelUnderReview
 		return res, false, nil
+	}
+
+	if in.UnpaidAttempts != nil {
+		open, err := paymentMayStillLand(ctx, tx, in.CheckoutSessionID, in.UnpaidAttempts)
+		if err != nil {
+			return BuyerCancelResult{}, false, err
+		}
+		if open {
+			res.Outcome = BuyerCancelPaymentOpen
+			return res, false, nil
+		}
 	}
 
 	released := true

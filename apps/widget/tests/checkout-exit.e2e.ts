@@ -92,6 +92,8 @@ interface Platform {
   cancelCalls: string[];
   /** The cancel answers 409 checkout.payment_in_progress. */
   cancelRefused: boolean;
+  /** The cancel answers the same 409 because nobody could say whether the order is paid. */
+  cancelUnreachable: boolean;
   /** The cancel answers "paid" (the order was paid after all). */
   cancelPaid: boolean;
   /** The cancel never reaches the platform (network error). */
@@ -122,6 +124,7 @@ async function mockPlatform(target: Page | BrowserContext, start: 'elements' | '
     hostedCalls: 0,
     cancelCalls: [],
     cancelRefused: false,
+    cancelUnreachable: false,
     cancelPaid: false,
     cancelOffline: false,
     resumePayment: false,
@@ -225,6 +228,20 @@ async function mockPlatform(target: Page | BrowserContext, start: 'elements' | '
     if (p.cancelPaid) {
       p.status.set(t, 'paid');
       return route.fulfill(json({ checkout_token: t, status: 'paid', cancelled: false }));
+    }
+    if (p.cancelUnreachable) {
+      return route.fulfill(
+        json(
+          {
+            error: {
+              code: 'checkout.payment_in_progress',
+              message: 'We are checking the payment for this order.',
+              details: { reason: 'provider_unreachable' },
+            },
+          },
+          409,
+        ),
+      );
     }
     if (p.cancelRefused) {
       // A Stripe hosted page that is still open: the server cannot expire it.
@@ -336,6 +353,10 @@ async function reopenedPayment(page: Page, token: string): Promise<Platform> {
   return p;
 }
 
+/** What the buyer reads when nobody could say whether the order is paid. */
+const CHECKING =
+  'Checking your payment… If you have paid, do not pay again: your tickets will come by e-mail. Try again a little later.';
+
 const pixel5 = (() => {
   const { defaultBrowserType: _ignored, ...rest } = devices['Pixel 5'];
   return rest;
@@ -436,6 +457,43 @@ for (const [label, device] of [
       await unpaid.getByTestId('choose-other-seats').click();
       await expect(widget.getByRole('button', { name: 'Increase quantity for Standard' })).toBeVisible({ timeout: 15_000 });
       expect(p.cancelCalls).toEqual(['ck-busy', 'ck-busy']);
+    });
+
+    test('a cancel nobody could answer keeps the order: "checking", no new order, the button works later', async ({ page }) => {
+      const p = await mockPlatform(page, 'hosted', 'ck-silent');
+      p.cancelUnreachable = true;
+      await choseOneTicketAndPay(page);
+      await page.waitForURL(/fake-hosted-pay/);
+      await page.goBack();
+
+      const widget = page.locator('#widget-exit');
+      const unpaid = widget.getByTestId('order-unpaid');
+      await expect(unpaid).toBeVisible({ timeout: 5_000 });
+      const leave = unpaid.getByTestId('choose-other-seats');
+      for (let press = 1; press <= 2; press++) {
+        await leave.click();
+        await expect.poll(() => p.cancelCalls.length).toBe(press);
+        await expect(unpaid.getByRole('alert')).toHaveText(CHECKING);
+        await expect(leave).toBeEnabled();
+      }
+      await expect(widget.getByRole('button', { name: 'Increase quantity for Standard' })).toHaveCount(0);
+      expect(p.starts).toBe(1);
+      expect(await page.evaluate((k) => sessionStorage.getItem(k), STORAGE_KEY)).toBe('ck-silent');
+
+      // The provider answers again: nobody paid.
+      p.cancelUnreachable = false;
+      await leave.click();
+      await expect(widget.getByRole('button', { name: 'Increase quantity for Standard' })).toBeVisible({ timeout: 15_000 });
+    });
+
+    test('Back from a reopened payment nobody could answer about keeps the order: "checking"', async ({ page }) => {
+      const p = await reopenedPayment(page, 'ck-pay-silent');
+      p.cancelUnreachable = true;
+      await page.getByTestId('payment-back').click();
+      await expect(page.getByTestId('payment-back-error')).toHaveText(CHECKING);
+      await expect(page.getByTestId('payment-screen')).toBeVisible();
+      await expect(page.locator('#widget-exit').getByRole('button', { name: 'Increase quantity for Standard' })).toHaveCount(0);
+      expect(await page.evaluate((k) => sessionStorage.getItem(k), STORAGE_KEY)).toBe('ck-pay-silent');
     });
 
     test('Back from a reopened payment (no hold): the picker only after "cancelled"; another tab\'s order stays stored', async ({ page }) => {
@@ -606,6 +664,8 @@ for (const [label, device] of [
       ['cancelled', 'then the new order starts'],
       ['expired', 'it had expired: the new order starts'],
       ['offline', 'no answer: the new order starts all the same'],
+      ['refused', 'its page is still open: the new order starts all the same'],
+      ['unreachable', 'nobody could say whether it is paid: no new order until somebody can'],
       ['paid', 'it is paid: its status, no new order'],
     ] as const) {
       test(`an order found at another total is cancelled before another buyer's order (${outcome})`, async ({ page }) => {
@@ -644,6 +704,8 @@ for (const [label, device] of [
         p.price = 2250;
         p.cancelOffline = cancel === 'offline';
         p.cancelPaid = cancel === 'paid';
+        p.cancelRefused = cancel === 'refused';
+        p.cancelUnreachable = cancel === 'unreachable';
         if (cancel === 'expired') {
           await page.route('**/checkout/ck-held/cancel', (route) =>
             route.fulfill(json({ checkout_token: 'ck-held', status: 'expired', cancelled: false })),
@@ -678,7 +740,17 @@ for (const [label, device] of [
         p.price = 2300;
         await sheet.locator('input[type="email"]').fill('other@example.com');
         await pay.click();
-        if (cancel === 'paid') {
+        if (cancel === 'unreachable') {
+          await expect(sheet.getByText(CHECKING)).toBeVisible();
+          await expect(pay).toBeEnabled();
+          expect(log).toEqual(['start', 'start', 'cancel']);
+          expect(await page.evaluate((k) => sessionStorage.getItem(k), STORAGE_KEY)).toBe('ck-held');
+          // The same press later: nobody paid the first order, the new one starts.
+          p.cancelUnreachable = false;
+          await pay.click();
+          await page.waitForURL(/fake-hosted-pay\?cs=ck-new/);
+          expect(log).toEqual(['start', 'start', 'cancel', 'cancel', 'start']);
+        } else if (cancel === 'paid') {
           await expect(widget.getByText('Payment successful!')).toBeVisible({ timeout: 10_000 });
           expect(log).toEqual(['start', 'start', 'cancel']);
         } else {
