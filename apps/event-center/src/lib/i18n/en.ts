@@ -6,6 +6,7 @@
  * keep the same placeholders (catalog.test.ts).
  */
 export const en = {
+  "scannerPrivacy.help": "Hide visitor names and notes in the scanner for all sessions. Staff can still find tickets by number or barcode.",
   "scannerPrivacy.title": "Visitor privacy",
   "scannerPrivacy.on": "Names and notes are hidden for all sessions.",
   "scannerPrivacy.off": "Pass permissions control access to names.",

@@ -180,6 +180,7 @@ export function EventScreen() {
     poster: true,
     sessions: canSales || canSessions,
     salesSwitch: canSessions,
+    scannerPrivacy: access.can("scanner_pass.manage"),
     materials: true,
     emailNote: access.can("event.update"),
     referral: canViewReferral(access.can),
@@ -345,6 +346,8 @@ export function EventScreen() {
             </ul>
           </section>
         );
+      case "scannerPrivacy":
+        return <ScannerPrivacy key={`scannerPrivacy:${orgId}:${eventId}`} orgId={orgId} eventId={eventId} />;
       case "salesSwitch":
         // Sales state of the sessions: Open / Coming soon / Sold out.
         return (
@@ -471,7 +474,6 @@ export function EventScreen() {
 
       <WizardSavedNotes key={`${orgId}:${eventId}`} orgId={orgId} eventId={eventId} />
 
-      {access.can("scanner_pass.manage") && <ScannerPrivacy key={eventId} orgId={orgId} eventId={eventId} />}
       {!canSales && (
         <p className="notice" data-testid="no-sales-note">
           {t(canSessions ? "event.noSales" : "event.noSessions", { org: orgName })}

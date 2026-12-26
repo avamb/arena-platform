@@ -6,6 +6,7 @@ import type { MessageKey } from "@/lib/i18n/en";
  * devolución.
  */
 export const es: Record<MessageKey, string> = {
+  "scannerPrivacy.help": "Oculta los nombres y las notas en el escáner para todas las sesiones. El personal puede buscar entradas por número o código de barras.",
   "scannerPrivacy.title": "Privacidad de asistentes",
   "scannerPrivacy.on": "Nombres y notas ocultos en todas las sesiones.",
   "scannerPrivacy.off": "Los permisos del pase controlan los nombres.",
