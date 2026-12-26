@@ -4,10 +4,11 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 )
 
 // HandlePrivacy is restricted to scanner administrators by the organization router.

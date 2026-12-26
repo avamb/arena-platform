@@ -7,9 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/scannerapp"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/sessionchange"
-	"github.com/google/uuid"
 )
 
 func TestExitCycle201_LiveDB(t *testing.T) {
