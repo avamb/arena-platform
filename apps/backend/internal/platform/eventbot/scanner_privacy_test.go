@@ -3,10 +3,11 @@ package eventbot
 import (
 	"context"
 	"encoding/json"
-	"github.com/google/uuid"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func TestScannerPrivacySettings(t *testing.T) {

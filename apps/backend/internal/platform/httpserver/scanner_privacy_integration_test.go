@@ -4,9 +4,10 @@ package httpserver
 
 import (
 	"context"
-	"github.com/google/uuid"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func TestScannerEventPrivacy(t *testing.T) {
