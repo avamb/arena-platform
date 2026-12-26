@@ -349,6 +349,9 @@ func TestTicketPaymentReview_UnknownOrder(t *testing.T) {
 			e.stub.set(func(st *stubAllPayServer) { st.down = false })
 			e.stub.paidOrder(e.f.login, id, s.paid-100, "ILS")
 			refused("another amount", "refund_at_provider")
+			if code, out := decide("failed"); code != http.StatusConflict || prom0113Code(out) != "payment_intent.provider_reports_paid" || row() != before {
+				t.Fatalf("failed with another amount paid = %d %v; want 409 provider_reports_paid", code, out)
+			}
 
 			e.stub.paidOrder(e.f.login, id, s.paid, "ILS")
 			if tc.way == "refund" {
@@ -370,6 +373,140 @@ func TestTicketPaymentReview_UnknownOrder(t *testing.T) {
 			}
 			if tc.goods && e.str(t, `SELECT status FROM shop_orders WHERE checkout_session_id = $1`, s.cs) != "paid" {
 				t.Error("the goods were not sold")
+			}
+		})
+	}
+}
+
+// unknownOrder parks the payment of a new order AllPay does not know.
+func (e *rbiEnv) unknownOrder(t *testing.T) rbiSale {
+	t.Helper()
+	s, _ := e.pacStart(t, false)
+	e.stub.set(func(st *stubAllPayServer) { delete(st.ledger, s.cs.String()) })
+	if code, body := e.pacPay(t, s); code != http.StatusOK {
+		t.Fatalf("notice = %d %s", code, body)
+	}
+	if got := e.payState(t, s); got != "manual_review allpay_order_not_found" {
+		t.Fatalf("parked: %s", got)
+	}
+	return s
+}
+
+func (e *rbiEnv) payState(t *testing.T, s rbiSale) string {
+	return e.str(t, `SELECT state || ' ' || COALESCE(failure_code, '') FROM payment_intents WHERE id = $1`, s.pay)
+}
+
+func (e *rbiEnv) decidePay(s rbiSale, state string) (int, map[string]any) {
+	return e.call(http.MethodPost, "/v1/payment-intents/"+s.pay.String()+"/transition", map[string]any{"state": state})
+}
+
+func (e *rbiEnv) askRefund(s rbiSale) (int, map[string]any) {
+	return e.call(http.MethodPost, "/v1/refunds", map[string]any{"payment_intent_id": s.pay, "amount": s.paid, "currency": "ILS"})
+}
+
+// Another AllPay account, or a configuration nobody recorded, does not know the
+// order: that is no answer.
+func TestTicketPaymentReview_UnknownOrderAnotherAccount(t *testing.T) {
+	rs := newRBIServer(t)
+	for _, how := range []string{"keys edited in place", "configuration not recorded"} {
+		t.Run(how, func(t *testing.T) {
+			e := rs.env(t)
+			s := e.unknownOrder(t)
+			if how == "keys edited in place" {
+				login := "exc-other-" + uuid.NewString()[:8]
+				e.stub.account(login, "exc-other-key")
+				e.exec(t, `UPDATE payment_provider_configs SET secrets = secrets || jsonb_build_object('merchant_id', $2::text, 'secret_key', 'exc-other-key'),
+					updated_at = clock_timestamp() WHERE id = $1`, e.f.configID, login)
+				e.stub.paidOrder(e.f.login, s.cs.String(), s.paid, "ILS") // in the old account
+			} else {
+				e.exec(t, `UPDATE payment_intents SET provider_config_id = NULL WHERE id = $1`, s.pay)
+			}
+			for what, do := range map[string]func() (int, map[string]any){
+				"succeeded": func() (int, map[string]any) { return e.decidePay(s, "succeeded") },
+				"a refund":  func() (int, map[string]any) { return e.askRefund(s) },
+			} {
+				if code, out := do(); code != http.StatusConflict || prom0113Code(out) != "payment_intent.provider_unreachable" {
+					t.Errorf("%s = %d %v; want 409 provider_unreachable", what, code, out)
+				}
+			}
+			if code, out := e.decidePay(s, "failed"); code != http.StatusOK || !strings.HasPrefix(e.payState(t, s), "failed") {
+				t.Errorf("failed = %d %v; want 200", code, out)
+			}
+		})
+	}
+}
+
+// Nobody is told to return money at the provider next to an open dispute.
+func TestTicketPaymentReview_UnknownOrderDisputed(t *testing.T) {
+	e := newRBIServer(t).env(t)
+	s := e.unknownOrder(t)
+	old := e.str(t, `INSERT INTO refunds (payment_intent_id, org_id, amount, currency) VALUES ($1, $2, $3, 'ILS') RETURNING id::text`, s.pay, e.f.orgID, s.paid)
+	e.exec(t, `INSERT INTO payment_disputes (org_id, provider, provider_dispute_id, channel, payment_intent_id, config_id,
+			amount_minor, currency, reason, provider_status, state)
+		SELECT org_id, 'allpay', 'dp_' || id::text, 'api', id, $2, amount, currency, 'fraudulent', 'needs_response', 'needs_response'
+		  FROM payment_intents WHERE id = $1`, s.pay, e.f.configID)
+	t.Cleanup(func() { cleanupDisputes(e.pool, e.f.orgID) })
+	refund := map[string]func() (int, map[string]any){
+		"a refund": func() (int, map[string]any) { return e.askRefund(s) },
+		"its approval": func() (int, map[string]any) {
+			return e.call(http.MethodPost, "/v1/refunds/"+old+"/approve", map[string]any{})
+		},
+	}
+	disputed := func(when, what string, do func() (int, map[string]any)) {
+		t.Helper()
+		if code, out := do(); code != http.StatusConflict || prom0113Code(out) != "refund.payment_disputed" {
+			t.Errorf("%s, %s = %d %v; want 409 refund.payment_disputed", when, what, code, out)
+		}
+	}
+	for what, do := range refund {
+		disputed("still unknown", what, do)
+	}
+	e.stub.paidOrder(e.f.login, s.cs.String(), s.paid-100, "ILS")
+	for what, do := range refund {
+		disputed("another amount", what, do)
+	}
+	disputed("another amount", "succeeded", func() (int, map[string]any) { return e.decidePay(s, "succeeded") })
+	if got := e.payState(t, s); got != "manual_review allpay_order_not_found" {
+		t.Fatalf("refusals changed the payment to %s", got)
+	}
+	// The bank took the money: AllPay's status does not keep the payment open.
+	e.exec(t, `UPDATE payment_disputes SET state = 'closed', outcome = 'lost', provider_status = 'lost', closed_at = now() WHERE payment_intent_id = $1`, s.pay)
+	if code, out := e.decidePay(s, "failed"); code != http.StatusOK {
+		t.Errorf("failed after the lost dispute = %d %v; want 200", code, out)
+	}
+}
+
+// "failed" is refused only when AllPay has the order as paid.
+func TestTicketPaymentReview_UnknownOrderClosed(t *testing.T) {
+	rs := newRBIServer(t)
+	for _, tc := range []struct {
+		name string
+		set  func(e *rbiEnv, s rbiSale)
+		want int
+	}{
+		{"paid", func(e *rbiEnv, s rbiSale) { e.stub.paidOrder(e.f.login, s.cs.String(), s.paid, "ILS") }, http.StatusConflict},
+		{"no answer", func(e *rbiEnv, _ rbiSale) { e.stub.set(func(st *stubAllPayServer) { st.down = true }) }, http.StatusOK},
+		{"dead keys", func(e *rbiEnv, _ rbiSale) { e.stub.account(e.f.login, "exc-changed") }, http.StatusOK},
+		{"not found", func(*rbiEnv, rbiSale) {}, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := rs.env(t)
+			s := e.unknownOrder(t)
+			tc.set(e, s)
+			defer e.stub.set(func(st *stubAllPayServer) { st.down = false })
+			code, out := e.decidePay(s, "failed")
+			if code != tc.want {
+				t.Fatalf("failed = %d %v; want %d", code, out, tc.want)
+			}
+			state := e.str(t, `SELECT p.state || ' ' || o.status FROM payment_intents p JOIN orders o ON o.checkout_session_id = p.checkout_session_id WHERE p.id = $1`, s.pay)
+			if tc.want == http.StatusOK {
+				if state != "failed cancelled" {
+					t.Errorf("after failed: %s", state)
+				}
+				return
+			}
+			if prom0113Code(out) != "payment_intent.provider_reports_paid" || !strings.HasPrefix(state, "manual_review ") {
+				t.Errorf("refused with %v, now %s", out, state)
 			}
 		})
 	}

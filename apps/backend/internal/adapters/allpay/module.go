@@ -275,7 +275,7 @@ func (a *Adapter) confirmedEvent(ev payments.NormalizedEvent, st *PaymentStatus)
 		// the card paid. A human decides, no tickets.
 		ev.Kind = payments.EventPaymentManualReview
 		ev.AmountMinor, ev.Currency = st.ChargedMinor(), st.Currency
-		ev.FailureCode = "allpay_charge_currency_differs"
+		ev.FailureCode = FailureChargeCurrency
 		ev.FailureMessage = "AllPay charged the card in " + st.ChargeCurrency + ", the order is in " + st.Currency
 		return ev, nil
 	case st.Status == StatusPaid:

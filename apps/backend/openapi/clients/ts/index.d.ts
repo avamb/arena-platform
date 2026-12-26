@@ -75533,6 +75533,8 @@ export interface operations {
              *     now whether the order was paid: try again later),
              *     `payment_intent.refund_at_provider` (the provider charged another
              *     amount: return the money there, then set the payment to `failed`),
+             *     `payment_intent.provider_reports_paid` (`failed` is refused: the
+             *     provider has this order as paid),
              *     `payment_intent.already_refunded`,
              *     `payment_intent.refund_exists`,
              *     `payment_intent.another_payment`,

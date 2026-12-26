@@ -625,9 +625,9 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	if req.State == "succeeded" {
+	if req.State == unknownOrderSell || req.State == unknownOrderClose {
 		var ok bool
-		if r, ok = h.askUnknownOrder(w, r, id); !ok {
+		if r, ok = h.askUnknownOrder(w, r, id, req.State); !ok {
 			return
 		}
 		ctx = r.Context()

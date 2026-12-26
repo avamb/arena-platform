@@ -272,7 +272,7 @@ func (h *Handler) HandleCreateRefund(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var asked bool
-	if r, asked = h.askUnknownOrder(w, r, paymentIntentID); !asked {
+	if r, asked = h.askUnknownOrder(w, r, paymentIntentID, unknownOrderRefund); !asked {
 		return
 	}
 	ctx = r.Context()
@@ -574,7 +574,7 @@ func (h *Handler) HandleApproveRefund(w http.ResponseWriter, r *http.Request) {
 	}
 	if pre.requested {
 		var asked bool
-		if r, asked = h.askUnknownOrder(w, r, *pre.paymentIntentID); !asked {
+		if r, asked = h.askUnknownOrder(w, r, *pre.paymentIntentID, unknownOrderRefund); !asked {
 			return
 		}
 		ctx = r.Context()
