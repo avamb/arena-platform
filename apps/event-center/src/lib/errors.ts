@@ -281,6 +281,11 @@ export type ApiErrorStem =
   | "passWindowEnded"
   | "passEmailLimit"
   | "passInvalidCode"
+  | "passStandingScope"
+  | "passWindow"
+  | "passEmail"
+  | "passName"
+  | "passFull"
   | "planSourceGone"
   | "planCopyGone";
 
@@ -346,7 +351,7 @@ export const API_ERROR_ALL_STEMS: readonly ApiErrorStem[] = [
   "planFormat", "planTooBig", "planNoFiles", "planWrongState", "planDraftStale", "planKeyReused", "planDraftInvalid", "planTextInvalid", "planForkOwn",
   "planIntakeGone", "planNoteInvalid", "planNoDraft", "planChannelInvalid", "planSourceGone", "planCopyGone",
   // Spec 75: door controllers
-  "passWindowEnded", "passEmailLimit", "passInvalidCode",
+  "passWindowEnded", "passEmailLimit", "passInvalidCode", "passStandingScope", "passWindow", "passEmail", "passName", "passFull",
 ];
 
 /**
@@ -359,6 +364,12 @@ export const API_ERROR_STEMS: Record<string, ApiErrorStem> = {
   "scanner_pass.window_ended": "passWindowEnded",
   "scanner_pass.email_limit": "passEmailLimit",
   "scanner_pass.invalid_code": "passInvalidCode",
+  "scanner_pass.standing_scope": "passStandingScope",
+  "scanner_pass.invalid_window": "passWindow",
+  "scanner_pass.invalid_email": "passEmail",
+  "scanner_pass.invalid_name": "passName",
+  "scanner_pass.pass_full": "passFull",
+  "scanner_app.pass_full": "passFull",
   "order.seller_site_order": "sellerSiteOrder",
   "growth.promo_code_not_found": "growthCodeNotFound",
   "growth.promo_code_needs_one_use_per_buyer": "growthCodeOnePerBuyer",

@@ -83,6 +83,7 @@ export function LinkPanel({ orgId, link, onDone }: { orgId: string; link: Issued
           <figcaption className="muted">{t("controllers.link.qrHint")}</figcaption>
         </figure>
       )}
+      {link.standing && <p data-testid="controller-link-limit">{t("controllers.link.standingLimit")}</p>}
       <h4>{t("controllers.link.send")}</h4>
       <p className="actions">
         <a className="btn" href={telegramShareUrl(pairing.link, text)} target="_blank" rel="noopener noreferrer" data-testid="controller-link-telegram">

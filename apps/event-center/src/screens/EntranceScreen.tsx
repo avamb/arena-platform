@@ -19,7 +19,7 @@ export function EntranceScreen() {
   const { t } = useI18n();
   const { orgId, orgName, access } = useOrg();
   return (
-    <section aria-labelledby="entrance-title" data-testid="entrance">
+    <section className="entrance" aria-labelledby="entrance-title" data-testid="entrance">
       <div className="screen-head">
         <h1 id="entrance-title">{t("entrance.title")}</h1>
         <ScreenHelp screenId="entrance" />

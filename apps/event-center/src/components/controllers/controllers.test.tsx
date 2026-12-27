@@ -71,6 +71,7 @@ beforeEach(() => {
   vi.mocked(api.emailScannerPassLink).mockResolvedValue(undefined);
   vi.mocked(api.turnOffScannerPass).mockResolvedValue(undefined);
   vi.mocked(api.updateScannerPass).mockResolvedValue({} as never);
+  vi.mocked(api.fetchScannerPass).mockResolvedValue({ id: "p1", accepted: 1 } as never);
 });
 afterEach(() => {
   while (roots.length > 0) act(() => (roots.pop() as Root).unmount());
@@ -184,6 +185,63 @@ describe("ControllersSection", () => {
     expect(api.newScannerPassLink).toHaveBeenLastCalledWith(ORG, "p1", false);
   });
 
+  it("offers the replacement by the places of the pass, not by the phones seen lately", async () => {
+    vi.mocked(api.fetchScannerOverview).mockResolvedValue({ sessions: [], standing: [person({ kind: "standing", phones_connected: 0 })] });
+    await mount();
+    await press("controller-new-link");
+    expect(byId("controller-replace")).not.toBeNull();
+    await press("controller-link-dialog-submit");
+    expect(api.newScannerPassLink).toHaveBeenLastCalledWith(ORG, "p1", true);
+    expect(byId("controller-link-limit")?.textContent).toContain("7 days");
+
+    vi.mocked(api.fetchScannerPass).mockResolvedValue({ id: "p1", accepted: 0 } as never);
+    await press("controller-new-link");
+    expect(byId("controller-replace")).toBeNull();
+  });
+
+  it("shows five dates, then more, permanent controllers first and the advice once", async () => {
+    const base = overview().sessions[0];
+    vi.mocked(api.fetchScannerOverview).mockResolvedValue({
+      sessions: Array.from({ length: 17 }, (_, i) => ({ ...base, session_id: "s" + i, controllers: [] })),
+      standing: [],
+    });
+    await mount();
+    const rows = () => document.body.querySelectorAll('[data-testid="controller-session"]').length;
+    expect(rows()).toBe(5);
+    expect(document.body.querySelectorAll('[data-testid="controller-advice"]').length).toBe(1);
+    const standingAdd = byId("controller-add-standing") as HTMLElement;
+    const first = byId("controller-session") as HTMLElement;
+    expect(standingAdd.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await press("controller-more");
+    expect(rows()).toBe(15);
+    await press("controller-more");
+    expect(rows()).toBe(17);
+    expect(byId("controller-more")).toBeNull();
+  });
+
+  it("lists the dates of the pass and the nearest five in the settings", async () => {
+    const base = overview().sessions[0];
+    vi.mocked(api.fetchScannerOverview).mockResolvedValue({
+      sessions: Array.from({ length: 12 }, (_, i) => ({ ...base, session_id: "s" + i, controllers: i === 0 ? [person()] : [] })),
+      standing: [],
+    });
+    vi.mocked(api.fetchScannerPass).mockResolvedValue({
+      id: "p1",
+      kind: "standard",
+      label: "Marta",
+      controller_name: "Marta",
+      valid_until: "2027-01-02T00:00:00.000Z",
+      show_guest_names: false,
+      sessions: [{ session_id: "s9", event_id: "e1", all_tiers: true, tier_ids: [] }],
+    } as never);
+    await mount();
+    await press("controller-settings-open");
+    const boxes = () => document.body.querySelectorAll('[data-testid="controller-date-check"]').length;
+    expect(boxes()).toBe(6);
+    await press("controller-dates-more");
+    expect(boxes()).toBe(12);
+  });
+
   it("turns a controller off only after the confirmation", async () => {
     await mount();
     await press("controller-off");
@@ -196,6 +254,8 @@ describe("ControllersSection", () => {
     vi.mocked(api.fetchScannerPass).mockResolvedValue({
       id: "p1",
       kind: "standard",
+      label: "Marta",
+      controller_name: "Marta",
       valid_until: "2027-01-02T00:00:00.000Z",
       show_guest_names: false,
       sessions: [
@@ -220,11 +280,36 @@ describe("ControllersSection", () => {
     expect(api.updateScannerPass).toHaveBeenLastCalledWith(ORG, "p1", { valid_until: "2027-01-02T02:00:00.000Z" });
   });
 
+  it("renames a controller and types the end on the venue's clock", async () => {
+    vi.mocked(api.fetchScannerPass).mockResolvedValue({
+      id: "p1",
+      kind: "standard",
+      label: "Marta",
+      controller_name: "Marta",
+      valid_until: "2027-01-02T00:00:00.000Z",
+      show_guest_names: false,
+      sessions: [{ session_id: "s1", event_id: "e1", all_tiers: true, tier_ids: [] }],
+    } as never);
+    await mount();
+    await press("controller-settings-open");
+    // Europe/Madrid in winter is one hour ahead of UTC.
+    expect((byId("controller-until") as HTMLInputElement).value).toBe("2027-01-02T01:00");
+    await type("controller-rename", " ");
+    await press("controller-save");
+    expect(api.updateScannerPass).not.toHaveBeenCalled();
+    await type("controller-rename", " Ivan ");
+    await type("controller-until", "2027-01-02T03:30");
+    await press("controller-save");
+    expect(api.updateScannerPass).toHaveBeenCalledWith(ORG, "p1", { controller_name: "Ivan", valid_until: "2027-01-02T02:30:00Z" });
+  });
+
   it("takes the end date of a permanent controller away", async () => {
     vi.mocked(api.fetchScannerOverview).mockResolvedValue({ sessions: [], standing: [person({ kind: "standing" })] });
     vi.mocked(api.fetchScannerPass).mockResolvedValue({
       id: "p1",
       kind: "standing",
+      label: "Marta",
+      controller_name: null,
       valid_until: "2027-01-02T00:00:00.000Z",
       show_guest_names: false,
       sessions: [],

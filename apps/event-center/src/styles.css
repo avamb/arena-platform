@@ -3592,12 +3592,41 @@ fieldset legend {
   min-width: 0;
 }
 
+/* The blocks of the "Entrance" page do not touch each other. */
+.entrance > .card,
+.entrance > .controllers {
+  margin-block-end: 0.75rem;
+}
+
 /* Door controllers (components/controllers). */
 .controllers,
 .controllers .cards,
 .controllers .card {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+/* A date without controllers: one compact row. */
+.controller-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  padding-block: 0.5rem;
+}
+.controller-row .controller-head {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.controller-row .card-meta,
+.controller-row .actions {
+  margin: 0;
+}
+.controller-row .actions {
+  margin-inline-start: auto;
+}
+.controller-row .notice,
+.controller-row .controller-form {
+  flex-basis: 100%;
 }
 .controller-list {
   list-style: none;
