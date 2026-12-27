@@ -85,7 +85,7 @@ SELECT d.id, d.org_id, d.user_id, d.pass_id, d.label, d.platform, d.last_seen_at
            JOIN   permissions p       ON p.id = rp.permission_id AND p.name = 'scan.perform'
            WHERE  m.user_id = d.user_id AND m.org_id = d.org_id AND m.status = 'active'
              AND  m.role NOT IN ('platform_superadmin', 'platform_operator'))),
-       COALESCE(sp.revoked_at IS NOT NULL, false), sp.kind, sp.valid_from, sp.valid_until, sp.revoked_at
+       COALESCE(sp.revoked_at IS NOT NULL, false), sp.kind, sp.valid_from, sp.valid_until, LEAST(sp.revoked_at, d.replaced_at)
 FROM   scanner_devices d
 JOIN   organizations o ON o.id = d.org_id
 LEFT   JOIN scanner_passes sp ON sp.id = d.pass_id AND sp.org_id = d.org_id
@@ -114,7 +114,8 @@ WHERE  s.deleted_at IS NULL
   AND  s.sales_mode <> 'external'
   AND  (($2::uuid IS NULL AND s.end_at >= $3)
         OR ($2::uuid IS NOT NULL AND EXISTS (
-            SELECT 1 FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id)))
+            SELECT 1 FROM scanner_pass_scope ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id
+              AND (NOT ps.standing OR s.end_at >= $3))))
 ORDER  BY abs(extract(epoch FROM (s.start_at - $4::timestamptz))), s.id
 LIMIT  $5
 `

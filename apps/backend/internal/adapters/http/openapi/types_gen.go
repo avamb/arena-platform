@@ -21033,7 +21033,8 @@ type ScannerAppPairResponse struct {
 	// Me The same body as `GET /v1/scanner-app/me` for the new device.
 	Me ScannerAppMeResponse `json:"me"`
 
-	// RefreshExpiresAt When the refresh token stops working (30 days, renewed on every refresh), in UTC.
+	// RefreshExpiresAt When the refresh token stops working, in UTC: 400 days for a phone of
+	// a `standing` pass, 30 days for any other. Renewed on every refresh.
 	RefreshExpiresAt time.Time `json:"refresh_expires_at"`
 
 	// RefreshToken Refresh token of the device (`sdr_` and 43 characters). It is never
@@ -21052,14 +21053,16 @@ type ScannerAppPass struct {
 	// Id Id of the controller pass.
 	Id openapi_types.UUID `json:"id"`
 
-	// Kind Kind of the pass: `standard` (works inside its time window) or
-	// `demo` (no time window, for a review of the app).
+	// Kind Kind of the pass: `standard` (works inside its time window),
+	// `standing` (every date of the organization, with or without an
+	// end) or `demo` (no time window, for a review of the app).
 	Kind string `json:"kind"`
 
 	// Label Name of the pass given by the organizer.
 	Label string `json:"label"`
 
-	// Sessions The dates that the pass may check, in date order.
+	// Sessions The dates that the pass may check, in date order. For a standing
+	// pass: the dates of `GET /v1/scanner-app/sessions`, at most 200.
 	Sessions []ScannerAppPassSession `json:"sessions"`
 
 	// ShowGuestNames True when the ticket cards of a scan answer carry the guest name.
@@ -21076,13 +21079,13 @@ type ScannerAppPass struct {
 	// it the device is revoked (`401`). Null while the pass is active.
 	UploadUntil *time.Time `json:"upload_until"`
 
-	// ValidFrom Start of the time window of a standard pass, in UTC. Null for a
-	// demo pass.
+	// ValidFrom Start of the time window of a standard or standing pass, in UTC.
+	// Null for a demo pass.
 	ValidFrom *time.Time `json:"valid_from"`
 
-	// ValidUntil End of the time window of a standard pass, in UTC; at this time
-	// the pass closes and the device goes to "upload only". JSON
-	// `null` for a demo pass.
+	// ValidUntil End of the time window of the pass, in UTC; at this time the pass
+	// closes and the device goes to "upload only". JSON `null` for a
+	// demo pass and for a standing pass without an end.
 	ValidUntil *time.Time `json:"valid_until"`
 }
 
@@ -21212,7 +21215,7 @@ type ScannerAppScanRecord struct {
 
 // ScannerAppScanResult The answer to one record, always with the `scan_id` of the request.
 type ScannerAppScanResult struct {
-	// AllowedGates For `wrong_gate`, the names of the other passes that take the category; otherwise null.
+	// AllowedGates For `wrong_gate`, the names of the other passes that take the category (never the name of a controller, nor a `standing` pass); otherwise null.
 	AllowedGates *[]string `json:"allowed_gates"`
 
 	// Conflict True when the pass turned out not to be the first one in time (facts from the queue).
@@ -21427,11 +21430,45 @@ type ScannerAppTokenPair struct {
 	// AccessToken New access token of the device, valid for one hour.
 	AccessToken string `json:"access_token"`
 
-	// RefreshExpiresAt When the new refresh token stops working, in UTC.
+	// RefreshExpiresAt When the new refresh token stops working, in UTC: 400 days for a phone
+	// of a `standing` pass, 30 days for any other.
 	RefreshExpiresAt time.Time `json:"refresh_expires_at"`
 
 	// RefreshToken New refresh token of the device.
 	RefreshToken string `json:"refresh_token"`
+}
+
+// ScannerController An open controller pass in the overview.
+type ScannerController struct {
+	// AllTiers False when the pass is limited to some categories or sectors of the date.
+	AllTiers bool `json:"all_tiers"`
+
+	// CreatedAt When the pass was created, in UTC.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Kind `standard`, `standing` or `demo`.
+	Kind string `json:"kind"`
+
+	// LastSeenAt The last request of any phone of the pass, in UTC; null before the first one.
+	LastSeenAt *time.Time `json:"last_seen_at"`
+
+	// MaxDevices How many phones may use the pass at the same time.
+	MaxDevices int `json:"max_devices"`
+
+	// Name Name of the controller, or the label of a pass without one.
+	Name string `json:"name"`
+
+	// PassId Id of the controller pass.
+	PassId openapi_types.UUID `json:"pass_id"`
+
+	// PhonesConnected Phones of the pass that can check tickets now. A phone not used for 30 days is not counted.
+	PhonesConnected int `json:"phones_connected"`
+
+	// State Always `active`; closed passes are not listed.
+	State string `json:"state"`
+
+	// ValidUntil End of the pass, in UTC; null when it has no end.
+	ValidUntil *time.Time `json:"valid_until"`
 }
 
 // ScannerControllerMessage A private message shown to a controller.
@@ -21485,14 +21522,60 @@ type ScannerEventPrivacy struct {
 	Enabled bool `json:"enabled"`
 }
 
+// ScannerOverview The next dates of an organization with their controllers.
+type ScannerOverview struct {
+	// Sessions Dates from 6 hours ago on, by start, at most 50. Cancelled, draft and partner dates are left out.
+	Sessions []ScannerOverviewSession `json:"sessions"`
+
+	// Standing Open standing passes, oldest first.
+	Standing []ScannerController `json:"standing"`
+}
+
+// ScannerOverviewSession One of the next dates with the people who check tickets on it.
+type ScannerOverviewSession struct {
+	// Controllers Open passes of this date. Standing passes are listed once, in `standing`.
+	Controllers []ScannerController `json:"controllers"`
+
+	// DoorsOpenAt When the doors open, in UTC; null when it is not set.
+	DoorsOpenAt *time.Time `json:"doors_open_at"`
+
+	// EventId Id of the event.
+	EventId openapi_types.UUID `json:"event_id"`
+
+	// EventName Name of the event.
+	EventName string `json:"event_name"`
+
+	// PhonesConnected Phones that can check tickets on this date: of its `controllers`,
+	// of the standing passes that are still open when it starts and the
+	// personal phones of the organizers.
+	PhonesConnected int `json:"phones_connected"`
+
+	// SessionId Id of the date (session).
+	SessionId openapi_types.UUID `json:"session_id"`
+
+	// StartAt Start of the date, in UTC.
+	StartAt time.Time `json:"start_at"`
+
+	// TicketsTotal Active tickets of the date.
+	TicketsTotal int `json:"tickets_total"`
+
+	// Timezone IANA time zone of the venue.
+	Timezone *string `json:"timezone"`
+
+	// VenueName Name of the venue.
+	VenueName *string `json:"venue_name"`
+}
+
 // ScannerPairingLink A pairing code of the scanner app with its link and QR picture. Shown only once.
 type ScannerPairingLink struct {
 	// Code The pairing code, 8 characters.
 	Code string `json:"code"`
 
-	// ExpiresAt When an organizer's code stops working (15 minutes), in UTC. Absent
-	// for the code of a controller pass, which works until the pass
-	// window ends.
+	// ExpiresAt When the code stops working, in UTC: 15 minutes for an organizer's
+	// own phone, the end of the window for a `standard` pass, 7 days (or
+	// the end of the pass, when it comes first) for a `standing` one.
+	// Absent for a demo pass. The code of a `standing` pass also stops
+	// working once the pass has all its phones.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 
 	// Link The pairing link `<API host>/scan/pair#<code>`; the same address is in the QR picture.
@@ -21504,12 +21587,16 @@ type ScannerPairingLink struct {
 
 // ScannerPass A controller pass with its dates and its live devices ("accepted N of M").
 type ScannerPass struct {
-	// Accepted How many live phones use the pass now (N).
+	// Accepted How many phones take a place of the pass now (N). A replaced phone
+	// and a phone that was not used until its refresh token expired take none.
 	Accepted int `json:"accepted"`
 
 	// ClosedAt When the pass closed, in UTC: `revoked_at`, or `valid_until` when
 	// the window ended first. Null while it is active.
 	ClosedAt *time.Time `json:"closed_at"`
+
+	// ControllerName Name of the controller given by the organizer; null when each phone has the name typed at pairing.
+	ControllerName *string `json:"controller_name"`
 
 	// CreatedAt When the pass was created, in UTC.
 	CreatedAt time.Time `json:"created_at"`
@@ -21520,7 +21607,7 @@ type ScannerPass struct {
 	// Id Id of the pass.
 	Id openapi_types.UUID `json:"id"`
 
-	// Kind `standard` or `demo`.
+	// Kind `standard`, `standing` or `demo`.
 	Kind string `json:"kind"`
 
 	// Label Name of the pass.
@@ -21532,7 +21619,8 @@ type ScannerPass struct {
 	// RevokedAt When the pass was turned off, in UTC; null while it is on.
 	RevokedAt *time.Time `json:"revoked_at"`
 
-	// Sessions The live dates of the pass in the organization.
+	// Sessions The live dates of the pass in the organization. Always empty for a
+	// standing pass: it checks every event of the organization.
 	Sessions []ScannerAppPassSession `json:"sessions"`
 
 	// ShowGuestNames True when the ticket cards of the pass's devices carry the guest name.
@@ -21550,24 +21638,33 @@ type ScannerPass struct {
 	// ValidFrom Start of the window, in UTC; null for a demo pass.
 	ValidFrom *time.Time `json:"valid_from"`
 
-	// ValidUntil End of the window, in UTC; null for a demo pass.
+	// ValidUntil End of the window, in UTC; null for a demo pass and for a standing pass without an end.
 	ValidUntil *time.Time `json:"valid_until"`
 }
 
-// ScannerPassCreateRequest Body of `POST .../scanner/passes`.
+// ScannerPassCreateRequest Body of `POST .../scanner/passes`. `label` may be left out when
+// `controller_name` is sent. `sessions` is required for every kind
+// except `standing`, which takes none.
 type ScannerPassCreateRequest struct {
-	// Kind Kind of the pass. `standard` (default) works inside its time window. `demo` has no
-	// window and may be created only by a platform superadmin.
+	// ControllerName Name of the controller. Every phone of the pass gets this name,
+	// whatever the app sends at pairing, and the scan history shows it.
+	ControllerName *string `json:"controller_name,omitempty"`
+
+	// Kind Kind of the pass. `standard` (default) works inside its time window. `standing` checks
+	// every event of the organization, the ones created later included, until `valid_until`
+	// or, without it, until it is turned off. `demo` has no window and may be created only by
+	// a platform superadmin.
 	Kind *string `json:"kind,omitempty"`
 
-	// Label Name of the pass, for example "Main door".
-	Label string `json:"label"`
+	// Label Name of the pass, for example "Main door". Without it the pass is
+	// named by `controller_name`.
+	Label *string `json:"label,omitempty"`
 
-	// MaxDevices How many phones may use the pass at the same time. Default 2.
+	// MaxDevices How many phones may use the pass at the same time. Default 1 with `controller_name`, else 2.
 	MaxDevices *int `json:"max_devices,omitempty"`
 
-	// Sessions The dates the pass may check.
-	Sessions []ScannerPassSessionInput `json:"sessions"`
+	// Sessions The dates the pass may check. Not allowed for a standing pass (`400 scanner_pass.standing_scope`).
+	Sessions *[]ScannerPassSessionInput `json:"sessions,omitempty"`
 
 	// ShowGuestNames Show the guest name on the ticket cards of the pass's devices. Default false.
 	ShowGuestNames *bool `json:"show_guest_names,omitempty"`
@@ -21575,10 +21672,12 @@ type ScannerPassCreateRequest struct {
 	// ValidFrom Start of the window. Send both `valid_from` and `valid_until` or
 	// neither; without them the window is from 4 hours before the
 	// earliest doors opening (or start) of the dates to 6 hours after
-	// the latest start. Not allowed for a demo pass.
+	// the latest start. A standing pass starts now when it is absent.
+	// Not allowed for a demo pass.
 	ValidFrom *time.Time `json:"valid_from,omitempty"`
 
-	// ValidUntil End of the window, after `valid_from`. Not allowed for a demo pass.
+	// ValidUntil End of the window, after `valid_from`. For a standing pass it may
+	// be sent alone or left out (no end). Not allowed for a demo pass.
 	ValidUntil *time.Time `json:"valid_until,omitempty"`
 }
 
@@ -21612,6 +21711,36 @@ type ScannerPassDevice struct {
 	Platform string `json:"platform"`
 }
 
+// ScannerPassEmailRequest Body of `POST .../scanner/passes/{pass_id}/send-email`.
+type ScannerPassEmailRequest struct {
+	// Code The current pairing code of this pass, as the link routes return it.
+	Code string `json:"code"`
+
+	// Email Address of the controller.
+	Email openapi_types.Email `json:"email"`
+
+	// Locale Language of the letter (`en`, `ru`, `uk` or `es`; another value is English). Default is the language of the organization.
+	Locale *string `json:"locale,omitempty"`
+}
+
+// ScannerPassEmailResponse The letter is accepted for sending.
+type ScannerPassEmailResponse struct {
+	// Status Always `queued`.
+	Status string `json:"status"`
+}
+
+// ScannerPassLinkRequest Optional body of `POST .../scanner/passes/{pass_id}/link`.
+type ScannerPassLinkRequest struct {
+	// ReplaceDevice True: the first phone paired with the new link takes the place of
+	// the phones already on the pass. Until then they keep working; from
+	// that moment they may only send what they checked before, for 24
+	// hours, and are then revoked (`device_replaced`). When the pass is
+	// turned off at the time of the request, its phones are replaced at
+	// once and never work in full again. After the pairing the link is
+	// an ordinary one. Default false.
+	ReplaceDevice *bool `json:"replace_device,omitempty"`
+}
+
 // ScannerPassList Controller passes of an organization, newest first, at most 100.
 type ScannerPassList struct {
 	// Passes The passes, turned-off ones included.
@@ -21624,23 +21753,30 @@ type ScannerPassList struct {
 
 // ScannerPassPatchRequest Body of `PATCH .../scanner/passes/{pass_id}`. An absent field stays as it is; send at least one.
 type ScannerPassPatchRequest struct {
+	// ControllerName New name of the controller; the phones already paired get it too.
+	// A pass named by its controller gets the new name as its label,
+	// unless `label` is sent.
+	ControllerName *string `json:"controller_name,omitempty"`
+
 	// Label New name of the pass.
 	Label *string `json:"label,omitempty"`
 
 	// MaxDevices New number of phones; not lower than the phones that already use the pass.
 	MaxDevices *int `json:"max_devices,omitempty"`
 
-	// Sessions The new dates of the pass; they replace the old dates as a whole.
+	// Sessions The new dates of the pass; they replace the old dates as a whole. Not allowed for a standing pass (`400 scanner_pass.standing_scope`).
 	Sessions *[]ScannerPassSessionInput `json:"sessions,omitempty"`
 
 	// ShowGuestNames Turn the guest name on the ticket cards of the pass's devices on or off.
 	ShowGuestNames *bool `json:"show_guest_names,omitempty"`
 
-	// ValidFrom New start of the window (standard pass only).
+	// ValidFrom New start of the window (not for a demo pass).
 	ValidFrom *time.Time `json:"valid_from,omitempty"`
 
-	// ValidUntil New end of the window, after the start (standard pass only).
-	ValidUntil *time.Time `json:"valid_until,omitempty"`
+	// ValidUntil New end of the window, after the start (not for a demo pass).
+	// Null removes the end of a standing pass; for another kind null is
+	// `422 scanner_pass.invalid_window`.
+	ValidUntil *time.Time `json:"valid_until"`
 }
 
 // ScannerPassSessionInput One date of a controller pass in a request.
@@ -31965,9 +32101,15 @@ type GetSalesLinkStatsParams struct {
 	To *string `form:"to,omitempty" json:"to,omitempty"`
 }
 
+// GetScannerOverviewParams defines parameters for GetScannerOverview.
+type GetScannerOverviewParams struct {
+	// EventId Keep only the dates of this event.
+	EventId *openapi_types.UUID `form:"event_id,omitempty" json:"event_id,omitempty"`
+}
+
 // ListScannerPassesParams defines parameters for ListScannerPasses.
 type ListScannerPassesParams struct {
-	// EventId Keep only the passes with a date of this event.
+	// EventId Keep only the passes that check a date of this event, standing passes included.
 	EventId *openapi_types.UUID `form:"event_id,omitempty" json:"event_id,omitempty"`
 }
 
@@ -33566,6 +33708,12 @@ type CreateScannerPassJSONRequestBody = ScannerPassCreateRequest
 
 // UpdateScannerPassJSONRequestBody defines body for UpdateScannerPass for application/json ContentType.
 type UpdateScannerPassJSONRequestBody = ScannerPassPatchRequest
+
+// CreateScannerPassLinkJSONRequestBody defines body for CreateScannerPassLink for application/json ContentType.
+type CreateScannerPassLinkJSONRequestBody = ScannerPassLinkRequest
+
+// SendScannerPassEmailJSONRequestBody defines body for SendScannerPassEmail for application/json ContentType.
+type SendScannerPassEmailJSONRequestBody = ScannerPassEmailRequest
 
 // PatchV1OrganizationsOrgIdSeatingPlansPlanIdAnnotationsJSONRequestBody defines body for PatchV1OrganizationsOrgIdSeatingPlansPlanIdAnnotations for application/json ContentType.
 type PatchV1OrganizationsOrgIdSeatingPlansPlanIdAnnotationsJSONRequestBody = SeatingPlanAnnotationsPatch

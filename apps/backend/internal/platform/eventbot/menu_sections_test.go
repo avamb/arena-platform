@@ -148,7 +148,7 @@ func TestSections_RowsByRole(t *testing.T) {
 	check("super promo", b.promoSectionRows("en", super), []string{"pm:l", "iv:new", "ql:menu"}) // a superadmin gets no web link, so Messages to buyers is not offered
 	check("agent promo", b.promoSectionRows("en", menuIdentity("agent", false, 1)), nil)
 	// Entrance
-	check("owner door", b.doorSectionRows("en", owner), []string{"scanner", "mn:gl"})
+	check("owner door", b.doorSectionRows("en", owner), []string{"sp:h", "scanner", "mn:gl"})
 	check("agent door", b.doorSectionRows("en", menuIdentity("agent", false, 1)), []string{"scanner"})
 	// Settings: the owner is alone in the stub team, so Team is the invite.
 	check("owner settings", b.settingsSectionRows(ctx, "en", owner, "jwt"),

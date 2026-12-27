@@ -93,6 +93,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesalert"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesnotify"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesubscribe"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/scannerapp"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/scanreport"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/sessionchange"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/tierchain"
@@ -311,6 +312,7 @@ func run() error {
 	registry.Register(scanreport.JobType, scanreport.New(scanreport.Options{
 		Pool: pool.Pool, Announcer: salesNotifier, Logger: logger, Interval: scanreport.DefaultInterval,
 	}).Handler())
+	registerDoorReminderHandler(registry, pool.Pool, cfg, logger)
 	registerSalesAlertWatch(registry, pool.Pool, salesNotifier, logger)
 	registerContactFormHandler(registry, pool.Pool, cfg, salesNotifier, opsNotifier, logger)
 	registerOnboardingHandlers(registry, pool.Pool, cfg, opsNotifier, logger)
@@ -734,7 +736,11 @@ func registerBuiltinHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *conf
 		// Organizers' password links land on the web event center
 		// (EVENT_CENTER_PUBLIC_URL); platform users keep APP_PUBLIC_URL.
 		EventCenterURL: cfg.EventCenterPublicURL,
-		Recipients:     authemail.PGRecipients{DB: pool},
+		// The pairing link of a door controller opens on the API host.
+		APIPublicURL: cfg.APIPublicBaseURL(),
+		Recipients:   authemail.PGRecipients{DB: pool},
+		// A letter waits for its pass: no dead pairing link is mailed.
+		PassCodes: authemail.PGPassCodes{DB: pool},
 	})
 	reg.Register(authemail.JobTypeEmailVerification, authEmailHandler.HandleEmailVerification)
 	reg.Register(authemail.JobTypePasswordResetEmail, authEmailHandler.HandlePasswordResetEmail)
@@ -745,6 +751,9 @@ func registerBuiltinHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *conf
 	// organization through the web channel of a bot invitation; it needs
 	// EVENT_CENTER_PUBLIC_URL.
 	reg.Register(authemail.JobTypeOrgAddedEmail, authEmailHandler.HandleOrgAddedEmail)
+	// scanner.pass_email carries the pairing link of a door controller
+	// (spec 75 section 4).
+	reg.Register(scannerapp.JobTypePassEmail, authEmailHandler.HandleScannerPassEmail)
 	// onboarding.email carries the organizer-application letters (confirm and
 	// continue link, reminders, decision); its links need ONBOARDING_SITE_URL.
 	reg.Register(authemail.JobTypeOnboardingEmail, authEmailHandler.HandleOnboardingEmail)

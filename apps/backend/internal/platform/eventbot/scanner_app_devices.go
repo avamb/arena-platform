@@ -9,8 +9,10 @@ package eventbot
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/go-telegram/bot/models"
+	"github.com/google/uuid"
 )
 
 // scannerAppRow is the Scanner screen's button to the control app, only for
@@ -33,15 +35,39 @@ func (b *Bot) spShowApp(ctx context.Context, chatID int64, editMsgID *int, id *I
 	}})
 }
 
+// spPairAgain is how soon after a link a second press is a double tap.
+const spPairAgain = 5 * time.Second
+
+type spPairKey struct {
+	tg  int64
+	org uuid.UUID
+}
+
 // spPairMyPhone makes the code of the person's own phone and sends the link
-// with its QR picture.
+// with its QR picture. A press within spPairAgain of the last link does
+// nothing: a second code would stop the one just sent. The caller holds the
+// person's lock.
 func (b *Bot) spPairMyPhone(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string) {
 	loc := id.Locale()
+	if !hasOwnScanRole(id) {
+		// The phone is the person's own: it needs a real membership. Say so
+		// rather than hide the button.
+		b.spShow(ctx, chatID, editMsgID, b.texts.T(loc, "bot.scan.pair_need_member", nil), [][]models.InlineKeyboardButton{
+			b.spBackRow(loc, "sp:h"), b.spHomeRow(loc),
+		})
+		return
+	}
+	key := spPairKey{id.Link.TelegramUserID, id.Current.OrgID}
+	if at, ok := b.spPaired.Load(key); ok && time.Since(at.(time.Time)) < spPairAgain {
+		return
+	}
 	link, err := b.arena.CreateScannerPairingCode(ctx, jwt, id.Current.OrgID)
 	if err != nil {
 		b.spError(ctx, chatID, editMsgID, id, err, "sp:me")
 		return
 	}
+	// Counted from the end: the second tap waits for the lock meanwhile.
+	defer func() { b.spPaired.Store(key, time.Now()) }()
 	text := b.texts.T(loc, "bot.scan.app_code_text", map[string]any{"URL": Esc(link.Link), "Code": Esc(link.Code)})
 	rows := [][]models.InlineKeyboardButton{
 		spBtn(b.texts.T(loc, "bot.scan.app_devs_btn", nil), "sp:md"),

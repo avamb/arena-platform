@@ -29,8 +29,8 @@ WHERE  e.org_id = $1
   AND  e.deleted_at IS NULL;
 
 -- name: InsertScannerPass :one
-INSERT INTO scanner_passes (org_id, label, kind, valid_from, valid_until, max_devices, created_by_user_id, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO scanner_passes (org_id, label, kind, valid_from, valid_until, max_devices, created_by_user_id, created_at, controller_name)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING id;
 
 -- name: InsertScannerPassSession :exec
@@ -42,13 +42,14 @@ INSERT INTO scanner_pass_tiers (pass_id, session_id, tier_id) VALUES ($1, $2, $3
 ON CONFLICT DO NOTHING;
 
 -- name: LockScannerPass :one
-SELECT id, kind, valid_until, max_devices, revoked_at
+SELECT id, kind, valid_until, max_devices, revoked_at, controller_name
 FROM   scanner_passes
 WHERE  id = $1 AND org_id = $2
 FOR UPDATE;
 
 -- name: CountLiveScannerDevicesOfPass :one
-SELECT count(*) FROM scanner_devices WHERE pass_id = $1 AND revoked_at IS NULL;
+SELECT count(*) FROM scanner_devices WHERE pass_id = $1 AND revoked_at IS NULL AND replaced_at IS NULL
+  AND  (refresh_expires_at IS NULL OR refresh_expires_at > $2);
 
 -- name: RevokeScannerPass :execrows
 UPDATE scanner_passes
@@ -63,15 +64,15 @@ WHERE  id = $1 AND org_id = $2;
 -- name: ListScannerPassSessions :many
 SELECT ps.session_id, s.event_id, ps.all_tiers,
        COALESCE(array_agg(t.id ORDER BY t.id) FILTER (WHERE t.id IS NOT NULL), '{}')::uuid[], ps.sector_plan_version_id, ps.sector_keys
-FROM   scanner_pass_sessions ps
+FROM   scanner_pass_scope ps
 JOIN   sessions s ON s.id = ps.session_id AND s.deleted_at IS NULL
 JOIN   events e   ON e.id = s.event_id AND e.org_id = $2 AND e.deleted_at IS NULL
 LEFT   JOIN scanner_pass_tiers pt ON pt.pass_id = ps.pass_id AND pt.session_id = ps.session_id
                                  AND NOT ps.all_tiers
 LEFT   JOIN ticket_tiers t        ON t.id = pt.tier_id AND t.session_id = ps.session_id
                                  AND t.deleted_at IS NULL
-WHERE  ps.pass_id = $1
-GROUP  BY ps.pass_id, ps.session_id, s.event_id, ps.all_tiers, s.start_at
+WHERE  ps.pass_id = $1 AND NOT ps.standing
+GROUP  BY ps.pass_id, ps.session_id, s.event_id, ps.all_tiers, ps.sector_plan_version_id, ps.sector_keys, s.start_at
 ORDER  BY s.start_at, ps.session_id;
 
 -- ── devices ─────────────────────────────────────────────────────────────────
@@ -105,7 +106,7 @@ SELECT d.id, d.org_id, d.user_id, d.pass_id, d.label, d.platform, d.last_seen_at
            JOIN   permissions p       ON p.id = rp.permission_id AND p.name = 'scan.perform'
            WHERE  m.user_id = d.user_id AND m.org_id = d.org_id AND m.status = 'active'
              AND  m.role NOT IN ('platform_superadmin', 'platform_operator'))),
-       COALESCE(sp.revoked_at IS NOT NULL, false), sp.kind, sp.valid_from, sp.valid_until, sp.revoked_at
+       COALESCE(sp.revoked_at IS NOT NULL, false), sp.kind, sp.valid_from, sp.valid_until, LEAST(sp.revoked_at, d.replaced_at)
 FROM   scanner_devices d
 JOIN   organizations o ON o.id = d.org_id
 LEFT   JOIN scanner_passes sp ON sp.id = d.pass_id AND sp.org_id = d.org_id
@@ -134,17 +135,17 @@ WHERE  org_id = $1 AND user_id = $2 AND used_at IS NULL;
 DELETE FROM scanner_pairing_codes WHERE pass_id = $1;
 
 -- name: InsertScannerPairingCode :exec
-INSERT INTO scanner_pairing_codes (code_hash, org_id, user_id, pass_id, created_by_user_id, created_at, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7);
+INSERT INTO scanner_pairing_codes (code_hash, org_id, user_id, pass_id, created_by_user_id, created_at, expires_at, replace_device)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
 
 -- name: GetScannerPairingCode :one
-SELECT c.id, c.org_id, c.user_id, c.pass_id, c.expires_at, c.used_at, (o.deleted_at IS NOT NULL)
+SELECT c.id, c.org_id, c.user_id, c.pass_id, c.expires_at, c.used_at, (o.deleted_at IS NOT NULL), c.replace_device
 FROM   scanner_pairing_codes c
 JOIN   organizations o ON o.id = c.org_id
 WHERE  c.code_hash = $1;
 
 -- name: LockScannerPairingCode :one
-SELECT c.id, c.org_id, c.user_id, c.pass_id, c.expires_at, c.used_at, (o.deleted_at IS NOT NULL)
+SELECT c.id, c.org_id, c.user_id, c.pass_id, c.expires_at, c.used_at, (o.deleted_at IS NOT NULL), c.replace_device
 FROM   scanner_pairing_codes c
 JOIN   organizations o ON o.id = c.org_id
 WHERE  c.code_hash = $1
@@ -163,7 +164,7 @@ RETURNING id;
 -- ── pass management (migration 0230) ────────────────────────────────────────
 
 -- name: LockScannerPassRow :one
-SELECT id, label, kind, valid_from, valid_until, max_devices, revoked_at
+SELECT id, label, kind, valid_from, valid_until, max_devices, revoked_at, controller_name
 FROM   scanner_passes
 WHERE  id = $1 AND org_id = $2
 FOR UPDATE;
@@ -173,7 +174,7 @@ UPDATE scanner_passes SET revoked_at = NULL, revoked_by_user_id = NULL WHERE id 
 
 -- name: UpdateScannerPassRow :exec
 UPDATE scanner_passes
-SET    label = $2, valid_from = $3, valid_until = $4, max_devices = $5
+SET    label = $2, valid_from = $3, valid_until = $4, max_devices = $5, controller_name = $6
 WHERE  id = $1;
 
 -- name: DeleteScannerPassSessions :exec
@@ -185,15 +186,36 @@ SET    revoked_at = $2, revoked_by_user_id = $3, revoke_reason = $4
 WHERE  pass_id = $1 AND revoked_at IS NULL
 RETURNING id;
 
+-- name: ReplaceScannerDevicesOfPass :many
+UPDATE scanner_devices
+SET    replaced_at = $2
+WHERE  pass_id = $1 AND revoked_at IS NULL AND replaced_at IS NULL
+RETURNING id;
+
+-- name: ExpireScannerDevicesOfPass :many
+UPDATE scanner_devices
+SET    revoked_at = $2, revoke_reason = 'refresh_expired'
+WHERE  pass_id = $1 AND revoked_at IS NULL AND refresh_expires_at <= $2
+RETURNING id;
+
+-- name: ClearScannerPairingCodeReplace :exec
+UPDATE scanner_pairing_codes SET replace_device = false WHERE id = $1;
+
+-- name: RenameScannerDevicesOfPass :exec
+UPDATE scanner_devices
+SET    controller_name = $2
+WHERE  pass_id = $1 AND revoked_at IS NULL AND controller_name <> $2;
+
 -- name: ListScannerPassesOfOrg :many
 SELECT p.id, p.org_id, p.label, p.kind, p.valid_from, p.valid_until, p.max_devices, p.created_at, p.revoked_at,
-       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL),
-       p.show_guest_names
+       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL AND d.replaced_at IS NULL
+          AND (d.refresh_expires_at IS NULL OR d.refresh_expires_at > $4)),
+       p.show_guest_names, p.controller_name
 FROM   scanner_passes p
 WHERE  p.org_id = $1
   AND  ($2::uuid IS NULL OR EXISTS (
            SELECT 1
-           FROM   scanner_pass_sessions ps
+           FROM   scanner_pass_scope ps
            JOIN   sessions s ON s.id = ps.session_id AND s.deleted_at IS NULL
            JOIN   events e   ON e.id = s.event_id AND e.org_id = p.org_id AND e.deleted_at IS NULL
            WHERE  ps.pass_id = p.id AND s.event_id = $2::uuid))
@@ -202,29 +224,31 @@ LIMIT  $3;
 
 -- name: GetScannerPassFull :one
 SELECT p.id, p.org_id, p.label, p.kind, p.valid_from, p.valid_until, p.max_devices, p.created_at, p.revoked_at,
-       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL),
-       p.show_guest_names
+       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL AND d.replaced_at IS NULL
+          AND (d.refresh_expires_at IS NULL OR d.refresh_expires_at > $3)),
+       p.show_guest_names, p.controller_name
 FROM   scanner_passes p
 WHERE  p.id = $1 AND p.org_id = $2;
 
 -- name: ListScannerPassSessionsOfPasses :many
 SELECT ps.pass_id, ps.session_id, s.event_id, ps.all_tiers,
        COALESCE(array_agg(t.id ORDER BY t.id) FILTER (WHERE t.id IS NOT NULL), '{}')::uuid[], ps.sector_plan_version_id, ps.sector_keys
-FROM   scanner_pass_sessions ps
+FROM   scanner_pass_scope ps
 JOIN   sessions s ON s.id = ps.session_id AND s.deleted_at IS NULL
 JOIN   events e   ON e.id = s.event_id AND e.org_id = $2 AND e.deleted_at IS NULL
 LEFT   JOIN scanner_pass_tiers pt ON pt.pass_id = ps.pass_id AND pt.session_id = ps.session_id
                                  AND NOT ps.all_tiers
 LEFT   JOIN ticket_tiers t        ON t.id = pt.tier_id AND t.session_id = ps.session_id
                                  AND t.deleted_at IS NULL
-WHERE  ps.pass_id = ANY($1::uuid[])
-GROUP  BY ps.pass_id, ps.session_id, s.event_id, ps.all_tiers, s.start_at
+WHERE  ps.pass_id = ANY($1::uuid[]) AND NOT ps.standing
+GROUP  BY ps.pass_id, ps.session_id, s.event_id, ps.all_tiers, ps.sector_plan_version_id, ps.sector_keys, s.start_at
 ORDER  BY ps.pass_id, s.start_at, ps.session_id;
 
 -- name: ListLiveScannerDevicesOfPasses :many
 SELECT pass_id, id, controller_name, label, platform, created_at, last_seen_at
 FROM   scanner_devices
-WHERE  pass_id = ANY($1::uuid[]) AND org_id = $2 AND revoked_at IS NULL
+WHERE  pass_id = ANY($1::uuid[]) AND org_id = $2 AND revoked_at IS NULL AND replaced_at IS NULL
+  AND  (refresh_expires_at IS NULL OR refresh_expires_at > $3)
 ORDER  BY pass_id, created_at, id;
 
 -- name: ScannerSessionsWindow :one
@@ -262,7 +286,7 @@ SELECT d.id, d.org_id, d.user_id, d.pass_id, d.refresh_token_hash, d.prev_refres
            JOIN   permissions p       ON p.id = rp.permission_id AND p.name = 'scan.perform'
            WHERE  m.user_id = d.user_id AND m.org_id = d.org_id AND m.status = 'active'
              AND  m.role NOT IN ('platform_superadmin', 'platform_operator'))),
-       COALESCE(sp.revoked_at IS NOT NULL, false), sp.kind, sp.valid_until, sp.revoked_at
+       COALESCE(sp.revoked_at IS NOT NULL, false), sp.kind, sp.valid_until, LEAST(sp.revoked_at, d.replaced_at), d.replaced_at
 FROM   scanner_devices d
 JOIN   organizations o ON o.id = d.org_id
 LEFT   JOIN scanner_passes sp ON sp.id = d.pass_id AND sp.org_id = d.org_id
@@ -309,7 +333,7 @@ SELECT count(*) FROM upd;
 SELECT d.id, d.user_id, d.pass_id, sp.label, d.label, d.platform, d.controller_name, d.created_at, d.last_seen_at
 FROM   scanner_devices d
 LEFT   JOIN scanner_passes sp ON sp.id = d.pass_id AND sp.org_id = d.org_id
-WHERE  d.org_id = $1 AND d.revoked_at IS NULL
+WHERE  d.org_id = $1 AND d.revoked_at IS NULL AND d.replaced_at IS NULL
   AND  ($2::uuid IS NULL OR d.user_id = $2::uuid)
 ORDER  BY d.created_at DESC, d.id;
 

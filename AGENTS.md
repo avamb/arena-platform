@@ -679,6 +679,7 @@ Order lists and cards, resend, invitations (bot and web), MACS and door scan eve
 * The scanner copy journal is written by DB triggers and read below pg_snapshot_xmin; never add a code path or FK to it (0232)
 * The scanner hint socket polls the journal by xmin (no NOTIFY on the sales path); its LISTEN needs a direct DSN behind a transaction-mode pooler: SCANNER_LISTEN_DATABASE_URL (0233)
 * An empty category list of a controller pass means EVERY category; clients learn about sectors from sectors_enabled of the passes list (MA-19)
+* The dates of a controller pass come from ONE view, scanner_pass_scope; a standing pass has no stored dates and may have no end (0268)
 
 ### [Web event center: foundations](docs/agents/web-event-center-core.md)
 

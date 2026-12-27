@@ -29,6 +29,12 @@ package eventbot
 // action: it always posts a new message and leaves the other live messages
 // alone, so a reminder never takes the buttons from the screen the person is
 // working on.
+//
+// A door reminder (package doorbutton) is sent by arena-worker, so this process
+// never saw it go out. Its buttons name everything they need, and the person
+// may want two of them (add a controller, then connect the own phone): a press
+// is accepted whenever the message was sent, and the reminder keeps its
+// buttons.
 
 import (
 	"context"
@@ -41,6 +47,8 @@ import (
 
 	tgbot "github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/doorbutton"
 )
 
 const (
@@ -204,6 +212,7 @@ type feedAction struct {
 	orig    *models.Message // the pressed message as Telegram reported it
 	inPlace bool            // this press may redraw its own message
 	retired bool            // the pressed message lost its keyboard already
+	keep    bool            // the pressed message keeps its keyboard (a door reminder)
 	// alias maps a message the action was asked to edit to the new message
 	// that took its place, so a second reply of the same action edits that
 	// new message instead of posting a third one.
@@ -233,6 +242,7 @@ func pressAction(cq *models.CallbackQuery) *feedAction {
 	row, label := pressedButton(m.ReplyMarkup, cq.Data)
 	a.label = label
 	a.inPlace = inPlacePress(cq.Data, row, label)
+	a.keep = doorbutton.Is(cq.Data)
 	return a
 }
 
@@ -276,6 +286,7 @@ var inPlaceToggles = []string{
 	"onb:m:",   // application: an option of a multiple choice
 	"gl:",      // notifications: the automatic guest list
 	"sp:c:",    // controller pass: a category or a sector of the entrance
+	"sp:t:",    // controller pass: a date
 }
 
 // inPlacePress reports the presses that may redraw their own message: a tick
@@ -448,7 +459,7 @@ func (b *Bot) edit(ctx context.Context, chatID int64, msgID int, text string, kb
 // retirePressed takes the keyboard from the pressed message once, and notes
 // under its text which button was pressed.
 func (b *Bot) retirePressed(ctx context.Context, a *feedAction) {
-	if a.pressed == 0 || a.retired || a.own[a.pressed] {
+	if a.pressed == 0 || a.retired || a.keep || a.own[a.pressed] {
 		return
 	}
 	a.retired = true

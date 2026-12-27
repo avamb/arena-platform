@@ -5,6 +5,7 @@
  */
 import { ApiError, PAGE_READ_TIMEOUT_MS, POSTER_READ_TIMEOUT_MS, UPLOAD_TIMEOUT_MS, call, download, type DownloadedFile } from "@/lib/api/http";
 import { API } from "@/lib/api/routes";
+import type { PairingLink, PassCreateBody, PassEmailBody, PassPatchBody, ScannerOverview, ScannerPass } from "@/lib/controllers";
 import type {
   ContentTranslationItem,
   ContentTranslationList,
@@ -1544,6 +1545,39 @@ export function setTicketVip(orgId: string, ticketId: string, vip: boolean): Pro
 // ─── The message for the door controller ──────────────────────────────────────
 
 /** Whose message: an order or one ticket. The ticket's message replaces the order's one at the door. */
+export function fetchScannerOverview(orgId: string, eventId?: string): Promise<ScannerOverview> {
+  return call<ScannerOverview>({ route: API.scannerOverview, params: { org_id: orgId }, query: { event_id: eventId } });
+}
+
+export function createScannerPass(orgId: string, body: PassCreateBody): Promise<{ pass: ScannerPass; pairing: PairingLink }> {
+  return call<{ pass: ScannerPass; pairing: PairingLink }>({ route: API.scannerPassCreate, params: { org_id: orgId }, body });
+}
+
+export function fetchScannerPass(orgId: string, passId: string): Promise<ScannerPass> {
+  return call<ScannerPass>({ route: API.scannerPass, params: { org_id: orgId, pass_id: passId } });
+}
+
+export function updateScannerPass(orgId: string, passId: string, body: PassPatchBody): Promise<ScannerPass> {
+  return call<ScannerPass>({ route: API.scannerPassUpdate, params: { org_id: orgId, pass_id: passId }, body });
+}
+
+export function turnOffScannerPass(orgId: string, passId: string): Promise<void> {
+  return call<void>({ route: API.scannerPassOff, params: { org_id: orgId, pass_id: passId } });
+}
+
+/** A new link: the old codes stop. With `replaceDevice` the next phone that connects takes the old one's place. */
+export function newScannerPassLink(orgId: string, passId: string, replaceDevice: boolean): Promise<PairingLink> {
+  return call<PairingLink>({
+    route: API.scannerPassLink,
+    params: { org_id: orgId, pass_id: passId },
+    body: { replace_device: replaceDevice },
+  });
+}
+
+export function emailScannerPassLink(orgId: string, passId: string, body: PassEmailBody): Promise<void> {
+  return call<void>({ route: API.scannerPassEmail, params: { org_id: orgId, pass_id: passId }, body });
+}
+
 export async function scannerPrivacy(orgId: string, eventId: string, enabled?: boolean): Promise<boolean> {
   const params = { org_id: orgId, event_id: eventId };
   const result = await call<{enabled: boolean}>(enabled === undefined

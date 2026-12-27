@@ -7586,7 +7586,7 @@ other = "<b>Orders and refunds</b>\nSee the orders of your buyers, refund money 
 other = "<b>Promotion</b>\nThese tools help you sell more tickets."
 
 ["bot.mn.door_title"]
-other = "<b>Entrance to the event</b>\nScan tickets at the entrance and see the guest list."
+other = "<b>Entrance to the event</b>\nAdd controllers who scan tickets at the entrance and see the guest list."
 
 ["bot.mn.meta_ok"]
 other = "Meta: connected"
@@ -8459,13 +8459,13 @@ other = "🛂 Controllers"
 other = "📲 Control app"
 
 ["bot.scan.list_head"]
-other = "<b>Controller passes</b>\n{{.Name}}\n\nA pass lets the door staff check tickets in the scanner app. You send them a link, and they need no account."
+other = "<b>Controllers</b>\n{{.Name}}"
 
 ["bot.scan.list_empty"]
-other = "There are no passes yet. Press “New pass”."
+other = "There are no controllers yet. Press “Add controller”."
 
 ["bot.scan.list_more"]
-other = "{{.Count}} more older passes are not shown."
+other = "{{.Count}} older controllers are not shown."
 
 ["bot.scan.privacy_title"]
 other = "Visitor privacy"
@@ -8492,19 +8492,13 @@ other = "Could not verify the setting. Try again."
 other = "Retry"
 
 ["bot.scan.new_btn"]
-other = "➕ New pass"
+other = "➕ Add controller"
 
 ["bot.scan.list_btn"]
-other = "Passes"
+other = "Controllers"
 
 ["bot.scan.cancel_btn"]
 other = "Cancel"
-
-["bot.scan.next_btn"]
-other = "Next »"
-
-["bot.scan.label_q"]
-other = "Name the new pass for “{{.Name}}”. For example: Main door. Send the name as a message."
 
 ["bot.scan.err_label_empty"]
 other = "The name is empty. Send a name of up to 80 characters."
@@ -8513,22 +8507,19 @@ other = "The name is empty. Send a name of up to 80 characters."
 other = "The name is too long. Send a name of up to 80 characters."
 
 ["bot.scan.dates_q"]
-other = "<b>{{.Label}}</b>\n\nWhich dates will this pass check? Tap a date to turn it on or off.\n\nDates on: {{.Count}}."
+other = "<b>{{.Name}}</b>\n\nWhich dates does this controller check? Press a date to turn it on or off, then “Save”.\n\nDates on: {{.Count}}."
 
 ["bot.scan.dates_none"]
-other = "“{{.Name}}” has no coming dates, so a pass has nothing to check. Add a date and try again."
+other = "“{{.Name}}” has no upcoming dates, so there is nothing to check."
 
 ["bot.scan.err_dates_none"]
 other = "Turn on at least one date."
-
-["bot.scan.devices_q"]
-other = "How many phones may use this pass at the same time?"
 
 ["bot.scan.st_on"]
 other = "on"
 
 ["bot.scan.st_off"]
-other = "turned off"
+other = "off"
 
 ["bot.scan.st_closed"]
 other = "closed"
@@ -8537,49 +8528,46 @@ other = "closed"
 other = "<b>{{.Label}}</b>: {{.State}}"
 
 ["bot.scan.line_window"]
-other = "Time: {{.When}} to {{.Until}}"
+other = "Works: {{.When}} – {{.Until}}"
 
 ["bot.scan.line_phones"]
-other = "Phones: {{.N}} of {{.Total}}"
+other = "phones: {{.N}} of {{.Total}}"
 
 ["bot.scan.line_dates"]
 other = "Dates: {{.Count}}"
 
 ["bot.scan.note_off"]
-other = "The pass is turned off. The phones can still send their last scans for 24 hours. To turn it on again, press “New link”."
+other = "Turned off. The phone can still send its last scans for 24 hours. To turn it on again, press “Turn on and make a new link”."
 
 ["bot.scan.note_closed"]
-other = "The time of the pass is over. The phones can still send their last scans for 24 hours. To open the pass again, extend the time."
+other = "The working time is over. The phone can still send its last scans for 24 hours. To open it again, extend the time in Settings."
 
 ["bot.scan.off_btn"]
-other = "Turn off"
+other = "⛔ Turn off"
 
 ["bot.scan.link_btn"]
-other = "New link"
-
-["bot.scan.ext_btn"]
-other = "+{{.Hours}} h"
+other = "🔗 New link"
 
 ["bot.scan.devs_btn"]
 other = "Phones ({{.N}})"
 
 ["bot.scan.back_card_btn"]
-other = "Pass"
+other = "Controller"
 
 ["bot.scan.created"]
-other = "The pass “{{.Label}}” is ready. Forward the link or the QR code to the controller."
+other = "✅ Controller “{{.Name}}” added. Send them the link."
 
 ["bot.scan.link_text"]
-other = "<b>{{.Label}}</b>\n\nLink for the controller:\n<code>{{.URL}}</code>\n\nIf the link does not open the app, the controller types this code in the app:\n<code>{{.Code}}</code>\n\nThe link works for {{.N}} phones."
+other = "<b>{{.Name}}</b>\n\nYou scan tickets at the entrance. Install the app (Android: {{.Android}} iPhone: {{.IOS}}) and open this link on your phone:\n<code>{{.URL}}</code>\n\nIf the link does not open the app, type this code in the app:\n<code>{{.Code}}</code>"
 
 ["bot.scan.link_done"]
 other = "The new link is ready. The old link no longer works."
 
 ["bot.scan.confirm_off"]
-other = "Turn off the pass? All linked phones will lose access to new entries."
+other = "Turn this controller off? Their phones can no longer let anyone in."
 
 ["bot.scan.confirm_remove"]
-other = "Remove this phone? Unsynced entries may be lost. Sync the phone first."
+other = "Remove the phone? Scans it has not sent yet may be lost. Synchronise the phone first."
 
 ["bot.scan.confirm_no"]
 other = "Back"
@@ -8588,19 +8576,19 @@ other = "Back"
 other = "Confirm"
 
 ["bot.scan.off_done"]
-other = "The pass is turned off. The phones can still send their scans for 24 hours. To turn it on again, press “New link”."
+other = "Turned off. The phone can still send scans for 24 hours. To turn it on again, press “Turn on and make a new link”."
 
 ["bot.scan.ext_done"]
-other = "Done. The pass works until {{.Until}}."
+other = "Done. Works until {{.Until}}."
 
 ["bot.scan.ext_none"]
-other = "This pass has no end time to extend."
+other = "There is no end time, so there is nothing to extend."
 
 ["bot.scan.devs_head"]
-other = "<b>Phones of the pass “{{.Label}}”</b>\nNow: {{.N}} of {{.Total}}."
+other = "<b>Phones of {{.Label}}</b>\nNow: {{.N}} of {{.Total}}."
 
 ["bot.scan.devs_none"]
-other = "No phone uses this pass yet."
+other = "No phone is connected yet."
 
 ["bot.scan.dev_line"]
 other = "• {{.Name}}: last seen {{.When}}"
@@ -8615,13 +8603,13 @@ other = "Phone"
 other = "Remove: {{.Name}}"
 
 ["bot.scan.dev_removed"]
-other = "Phone removed. The previous pass link is no longer valid. Create a new link to connect more phones."
+other = "Phone removed. The old link no longer works; make a new link to connect again."
 
 ["bot.scan.err_revoked"]
-other = "The pass is turned off. Press “New link” to turn it on again."
+other = "This controller is turned off. Press “Turn on and make a new link” to turn them on again."
 
 ["bot.scan.err_window_ended"]
-other = "The time of the pass is over. Extend the time first, then make a new link."
+other = "The working time is over. Extend it first, then make a new link."
 
 ["bot.scan.err_window"]
 other = "The end time is not valid. Try again."
@@ -8633,7 +8621,7 @@ other = "One of the dates is not available any more. Start again."
 other = "Your account has no right to check tickets in this organization."
 
 ["bot.scan.gone"]
-other = "This pass is gone or belongs to another organization."
+other = "This controller no longer exists, or belongs to another organization."
 
 ["bot.scan.dev_gone"]
 other = "This phone is gone or was already removed."
@@ -8684,19 +8672,16 @@ other = "Entrance: limited"
 other = "Nothing is marked."
 
 ["bot.scan.entry_btn"]
-other = "🚪 Change the entrance"
-
-["bot.scan.entry_limit_btn"]
-other = "🚪 Limit to categories"
+other = "🚪 This entrance only for some categories"
 
 ["bot.scan.advice"]
-other = "💡 This date already has a pass. Limit the entrance to categories. Only this prevents a double entry when there is no connection."
+other = "💡 Have at least two phones at the entrance: if one fails, the other carries on."
 
 ["bot.scan.entry_q_tiers"]
-other = "<b>Entrance of the pass “{{.Label}}”</b>\n\nMark the categories that can use this entrance. If you mark nothing, all categories can use it. The marks apply to all dates of the pass."
+other = "<b>Entrance of {{.Label}}</b>\n\nMark the categories this entrance lets in. For example, a VIP door lets in VIP only. With nothing marked it lets in every category. The marks apply to every date."
 
 ["bot.scan.entry_q_sectors"]
-other = "<b>Entrance of the pass “{{.Label}}”</b>\n\nMark the sectors that can use this entrance. If you mark nothing, all tickets can use it. A ticket without a seat passes with any sector marks. The marks apply to all dates of the pass."
+other = "<b>Entrance of {{.Label}}</b>\n\nMark the sectors this entrance lets in. With nothing marked it lets in every ticket. A ticket without a seat passes with any choice. The marks apply to every date."
 
 ["bot.scan.entry_all_btn"]
 other = "All categories"
@@ -8731,11 +8716,8 @@ other = "The date {{.Date}} has none of the marked sectors. Also mark a sector o
 ["bot.scan.err_entry_pick"]
 other = "Mark one item or more, or press “All categories”."
 
-["bot.scan.err_entry_again"]
-other = "Your earlier entrance choice does not fit now. Choose the entrance again."
-
 ["bot.scan.err_entry_changed"]
-other = "The pass changed while you made your choice. Check the marks again."
+other = "The controller changed while you were choosing. Check the marks again."
 
 ["bot.scan.err_tier"]
 other = "The categories of a date changed. Choose the entrance again."
@@ -8808,9 +8790,6 @@ other = "Could not load the list. Tap «Retry»."
 
 ["bot.handover.save_failed"]
 other = "Could not confirm the change. Check the current mark before trying again."
-
-["bot.hp.i.gs.controllers"]
-other = "Opens the passes of the door staff for this event."
 
 ["bot.mn.invite_run_btn"]
 other = "⚠ Continue the invitations"
@@ -9279,3 +9258,282 @@ other = "This ad set has no ads to show."
 
 ["bot.hp.i.sa.ads"]
 other = "your Meta ads: the weekly summary and the campaigns."
+
+["bot.scan.home_text"]
+other = "<b>Controllers</b>\nThe people who scan tickets at the entrance. One controller is one link for one phone. Choose a date to see who checks it."
+
+["bot.scan.home_none"]
+other = "There are no upcoming dates yet."
+
+["bot.scan.date_btn"]
+other = "{{.When}} · {{.Name}} · 📱 {{.N}}"
+
+["bot.scan.standing_btn"]
+other = "⭐ Permanent controllers ({{.N}})"
+
+["bot.scan.pair_btn"]
+other = "📲 Connect my phone"
+
+["bot.scan.standing_text"]
+other = "<b>Permanent controllers</b>\nA permanent controller checks every event of the organization, the future ones too."
+
+["bot.scan.standing_none"]
+other = "There are none yet."
+
+["bot.scan.date_text"]
+other = "<b>{{.Name}}</b>\n{{.When}}, {{.Venue}}\nPhones connected: {{.N}}. Tickets: {{.Total}}."
+
+["bot.scan.date_none"]
+other = "No controller has been added for this date."
+
+["bot.scan.date_gone"]
+other = "This date is no longer among the upcoming ones."
+
+["bot.scan.date_standing"]
+other = "Permanent controllers check it too:"
+
+["bot.scan.new_date_btn"]
+other = "➕ Add a controller for this date"
+
+["bot.scan.list_date"]
+other = "{{.When}} — phones: {{.N}}"
+
+["bot.scan.ctl_line"]
+other = "<b>{{.Name}}</b> · {{.Label}} · {{.State}}"
+
+["bot.scan.kind_once"]
+other = "one-off"
+
+["bot.scan.kind_standing"]
+other = "permanent"
+
+["bot.scan.phone_on"]
+other = "phone connected"
+
+["bot.scan.phone_off"]
+other = "phone not connected"
+
+["bot.scan.phone_seen"]
+other = "phone last active {{.When}}"
+
+["bot.scan.add_q"]
+other = "Whom do you want to add?\n\nFor an event: checks only its dates.\nPermanent: checks every event, the future ones too."
+
+["bot.scan.add_event_btn"]
+other = "🎫 For an event"
+
+["bot.scan.kind_q"]
+other = "<b>{{.Name}}</b>\n\nWhom do you want to add? A one-off controller checks only this. A permanent one checks every event, the future ones too."
+
+["bot.scan.kind_event_btn"]
+other = "🎫 For this event"
+
+["bot.scan.kind_date_btn"]
+other = "🎫 For this date"
+
+["bot.scan.kind_standing_btn"]
+other = "⭐ Permanent"
+
+["bot.scan.pick_q"]
+other = "For which event?"
+
+["bot.scan.name_q_event"]
+other = "<b>{{.Name}}</b>\n\nSend the controller's name. For example: Anna."
+
+["bot.scan.name_q_date"]
+other = "<b>{{.Name}}</b>\n\nSend the controller's name. For example: Anna."
+
+["bot.scan.name_q_standing"]
+other = "<b>Permanent controller</b>\n\nSend the controller's name. For example: Anna."
+
+["bot.scan.name_all_dates"]
+other = "The controller will check all upcoming dates of this event ({{.Count}}). You can change the dates later."
+
+["bot.scan.term_q"]
+other = "<b>{{.Name}}</b>\n\nHow long should this permanent controller work?"
+
+["bot.scan.term_1m"]
+other = "1 month"
+
+["bot.scan.term_3m"]
+other = "3 months"
+
+["bot.scan.term_1y"]
+other = "1 year"
+
+["bot.scan.term_date"]
+other = "Until my own date"
+
+["bot.scan.term_none"]
+other = "No end date"
+
+["bot.scan.termdate_q"]
+other = "<b>{{.Name}}</b>\nUntil which day should the controller work?"
+
+["bot.scan.share_text"]
+other = "{{.Name}}, you scan tickets at the entrance. Install the app (Android: {{.Android}} iPhone: {{.IOS}}) and open the link on your phone. Code: {{.Code}}"
+
+["bot.scan.send_btn"]
+other = "📤 Send"
+
+["bot.scan.send_tg_btn"]
+other = "📤 Send in Telegram"
+
+["bot.scan.send_wa_btn"]
+other = "💬 Send in WhatsApp"
+
+["bot.scan.send_mail_btn"]
+other = "✉️ Send by e-mail"
+
+["bot.scan.another_btn"]
+other = "➕ Add another controller"
+
+["bot.scan.name_btn"]
+other = "👤 {{.Name}}"
+
+["bot.scan.link_q"]
+other = "<b>{{.Name}}</b>\nPhones connected: {{.N}} of {{.Total}}. What happens to the connected phone?\n\nReplace: the old phone checks tickets until the new one connects. After that, for 24 hours, it can only send the checks it made offline.\nKeep: the old phone keeps working, and the new link works only if there is a free place."
+
+["bot.scan.link_keep_btn"]
+other = "Keep the old phone"
+
+["bot.scan.link_replace_btn"]
+other = "Replace the phone"
+
+["bot.scan.email_q"]
+other = "Send the e-mail address of {{.Name}}."
+
+["bot.scan.email_bad"]
+other = "This does not look like an e-mail address. Send it again."
+
+["bot.scan.email_sent"]
+other = "✉️ The e-mail is on its way to {{.Email}}."
+
+["bot.scan.email_gone"]
+other = "The bot no longer keeps this link. Make a new link and send it."
+
+["bot.scan.email_code"]
+other = "This link no longer works. Make a new link."
+
+["bot.scan.email_limit"]
+other = "Too many e-mails for now. Try again in an hour, or send the link another way."
+
+["bot.scan.line_term"]
+other = "Works until {{.Until}}"
+
+["bot.scan.line_noterm"]
+other = "No end date"
+
+["bot.scan.cfg_btn"]
+other = "⚙️ Settings"
+
+["bot.scan.cfg_text"]
+other = "<b>Settings: {{.Name}}</b>"
+
+["bot.scan.cfg_dates_btn"]
+other = "📅 Dates"
+
+["bot.scan.cfg_dates"]
+other = "<b>Dates</b>: which dates this controller checks."
+
+["bot.scan.cfg_entry"]
+other = "<b>Categories</b>: this entrance can let in only some categories. For example, a VIP door lets in VIP only."
+
+["bot.scan.cfg_ext"]
+other = "<b>Time</b>: works until {{.Now}}. Extended by 2 hours: until {{.Until}}. By 6 hours: until {{.Until6}}."
+
+["bot.scan.cfg_noext"]
+other = "<b>Time</b>: there is no end time, so there is nothing to extend."
+
+["bot.scan.cfg_term_btn"]
+other = "⏰ Change the end date"
+
+["bot.scan.cfg_term"]
+other = "<b>End date</b>: until when this controller works."
+
+["bot.scan.cfg_names"]
+other = "<b>Guest names</b>: the controller sees the guest's name when scanning a ticket."
+
+["bot.scan.cfg_names_on_btn"]
+other = "👤 Show guest names"
+
+["bot.scan.cfg_names_off_btn"]
+other = "🙈 Hide guest names"
+
+["bot.scan.cfg_standing"]
+other = "Permanent controller: every event and every category, the future ones too."
+
+["bot.scan.ext2_btn"]
+other = "Extend by 2 hours"
+
+["bot.scan.ext6_btn"]
+other = "Extend by 6 hours"
+
+["bot.scan.saved"]
+other = "Saved."
+
+["bot.scan.dates_save_btn"]
+other = "Save"
+
+["bot.scan.err_dates_entry"]
+other = "The category limit cannot be carried over to a new date. Change the categories first (Settings), then the dates."
+
+["bot.scan.pair_need_member"]
+other = "Your own phone can be connected only if you are an owner or manager of this organization. You are here as a platform administrator. Add a controller and open their link on your phone instead."
+
+["bot.hp.i.ec.controllers"]
+other = "Who checks tickets at the entrance of this event. Add a controller and send them the link."
+
+["bot.hp.i.sd.controllers"]
+other = "The people who scan tickets: one-off controllers for a date and permanent ones for every event. Add, send the link, turn off."
+
+["bot.doorrem.title_day"]
+other = "🛂 <b>The doors open soon. Who checks tickets?</b>"
+
+["bot.doorrem.title_soon"]
+other = "🔴 <b>The doors open in less than 3 hours, and no phone is connected to check tickets.</b>"
+
+["bot.doorrem.org"]
+other = "Organization: {{.Name}}"
+
+["bot.doorrem.date"]
+other = "<b>{{.Name}}</b>\n{{.When}}{{if .Doors}}, doors open {{.Doors}}{{end}}{{if .Venue}} · {{.Venue}}{{end}}"
+
+["bot.doorrem.phones"]
+other = "📱 Phones connected: {{.N}}"
+
+["bot.doorrem.none"]
+other = "No controllers are added for this date."
+
+["bot.doorrem.more"]
+other = "…and {{.N}} more"
+
+["bot.doorrem.more_dates"]
+other = "…and {{.N}} more dates. All of them are under “Controllers”."
+
+["bot.doorrem.standing_head"]
+other = "<b>Permanent controllers</b> (they check every event)"
+
+["bot.doorrem.standing_note"]
+other = "Does someone here no longer work with you? Turn them off under “Controllers”."
+
+["bot.doorrem.soon_hint"]
+other = "Open the controller's link on their phone, or connect your own."
+
+["bot.doorrem.add_date_btn"]
+other = "➕ Controller: {{.When}} · {{.Name}}"
+
+["bot.scan.on_btn"]
+other = "🔌 Turn on and make a new link"
+
+["bot.scan.err_label_link"]
+other = "The name cannot contain a web address. Type only the name of the controller."
+
+["bot.scan.link_term"]
+other = "The link works for 7 days and for one phone."
+
+["bot.scan.link_term_many"]
+other = "The link works for 7 days."
+
+["bot.scan.link_q_off"]
+other = "<b>{{.Name}}</b>\nThis controller is turned off. A new link turns them on again. What happens to the previous phone?\n\nReplace: the previous phone can no longer check tickets.\nKeep: the previous phone works again, and the new link works only if there is a free place."

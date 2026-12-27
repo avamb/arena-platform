@@ -327,6 +327,9 @@ func (b *Bot) doorSectionRows(loc string, id *Identity) [][]button {
 
 func (b *Bot) doorSectionItems(loc string, id *Identity) screenItems {
 	var items screenItems
+	if canScannerPasses(id) {
+		items.add("sd.controllers", b.mnBtn(loc, "bot.scan.ctrl_btn", "sp:h"))
+	}
 	items.add("sd.scanner", b.scannerRow(loc))
 	if canViewSales(id) {
 		items.add("sd.guests", b.mnBtn(loc, "bot.mn.guests_btn", "mn:gl"))

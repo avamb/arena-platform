@@ -72,7 +72,7 @@ func newOrg(t *testing.T, pool *pgxpool.Pool) orgFix {
 	})
 	mustExec(t, pool, `INSERT INTO organizations (id, name, slug) VALUES ($1, $2, $3)`, f.org, "Scanner Org "+nonce, "scanner-"+nonce)
 	mustExec(t, pool, `INSERT INTO venues (id, org_id, name, timezone) VALUES ($1, $2, $3, 'Europe/Madrid')`, f.venue, f.org, "Scanner Hall "+nonce)
-	mustExec(t, pool, `INSERT INTO events (id, org_id, name) VALUES ($1, $2, $3)`, f.event, f.org, "Scanner Event "+nonce)
+	mustExec(t, pool, `INSERT INTO events (id, org_id, name, status) VALUES ($1, $2, $3, 'published')`, f.event, f.org, "Scanner Event "+nonce)
 	for i, ids := range [][2]uuid.UUID{{f.session, f.tier}, {f.session2, f.tier2}} {
 		mustExec(t, pool, `INSERT INTO sessions (id, event_id, venue_id, start_at, end_at, capacity_total, currency, currency_source)
 		      VALUES ($1, $2, $3, now() + make_interval(days => 10 + $4::int), now() + make_interval(days => 10 + $4::int, hours => 2), 100, 'EUR', 'override')`,

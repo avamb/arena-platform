@@ -44,7 +44,6 @@ const SMOKE_DIR = fileURLToPath(new URL("../../tests/smoke/", import.meta.url));
 const smokeFileExists = (file: string): boolean => existsSync(SMOKE_DIR + file);
 
 const ops = openapiOperations();
-const inSpec = (op: string): boolean => ops.has(op);
 const webCalls = Object.entries(API).map(([name, r]) => ({ name, op: `${r.method} ${r.path}` }));
 
 describe("openapi.yaml", () => {
@@ -57,7 +56,7 @@ describe("openapi.yaml", () => {
 describe("web calls", () => {
   for (const { name, op } of webCalls) {
     it(`${name} (${op}) exists in openapi.yaml`, () => {
-      expect(inSpec(op), `${op} is not in openapi.yaml`).toBe(true);
+      expect(ops.has(op), `${op} is not in openapi.yaml`).toBe(true);
     });
   }
   it("never call a superadmin route", () => {
@@ -93,7 +92,7 @@ describe("twin test rule", () => {
 
 describe("parity matrix", () => {
   it("names only routes that exist in openapi.yaml", () => {
-    const missing = parityRoutes().filter((r) => !inSpec(r));
+    const missing = parityRoutes().filter((r) => !ops.has(r));
     expect(missing).toEqual([]);
   });
   it("has a phase for every R1 web call it lists", () => {

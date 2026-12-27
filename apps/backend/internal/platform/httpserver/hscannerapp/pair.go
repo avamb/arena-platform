@@ -113,7 +113,7 @@ func (h *Handler) HandlePair(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := res.Device
-	me, derr := scannerapp.Describe(ctx, h.Pool, d)
+	me, derr := scannerapp.DescribeAt(ctx, h.Pool, d, now)
 	if derr != nil {
 		// The device exists and holds its place: the tokens must reach the
 		// phone. The app reads the full description from GET /me later.
@@ -128,6 +128,14 @@ func (h *Handler) HandlePair(w http.ResponseWriter, r *http.Request) {
 		meta["user_id"] = d.UserID.String()
 	}
 	h.writeAudit(r, auditActorDevice, d.ID.String(), "v1.scanner_app.pair", "scanner_device", d.ID.String(), meta)
+	for _, old := range res.ReplacedDevices {
+		h.writeAudit(r, auditActorDevice, d.ID.String(), "v1.scanner_app.device_revoke", "scanner_device", old.String(),
+			map[string]any{"org_id": d.OrgID.String(), "reason": scannerapp.ReasonDeviceReplaced})
+	}
+	for _, old := range res.ExpiredDevices {
+		h.writeAudit(r, auditActorDevice, d.ID.String(), "v1.scanner_app.device_revoke", "scanner_device", old.String(),
+			map[string]any{"org_id": d.OrgID.String(), "reason": scannerapp.ReasonRefreshExpired})
+	}
 	httputil.WriteJSON(w, http.StatusCreated, PairResponse{
 		AccessToken: res.AccessToken, AccessExpiresAt: res.AccessExpiresAt.UTC(),
 		RefreshToken: res.RefreshToken, RefreshExpiresAt: res.RefreshExpiresAt.UTC(),

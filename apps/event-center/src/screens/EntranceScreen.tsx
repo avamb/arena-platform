@@ -6,6 +6,7 @@
  * delivery of it is an organization-level setting, shown here too.
  */
 import { Link } from "@tanstack/react-router";
+import { ControllersSection } from "@/components/controllers/ControllersSection";
 import { GuestListSubscription } from "@/components/GuestListSubscription";
 import { useI18n } from "@/lib/i18n";
 import { ScreenHelp } from "@/components/ScreenHelp";
@@ -16,14 +17,25 @@ export const SCANNER_IOS_URL = "https://apps.apple.com/app/arenasoldout/id677009
 
 export function EntranceScreen() {
   const { t } = useI18n();
-  const { orgId, access } = useOrg();
+  const { orgId, orgName, access } = useOrg();
   return (
-    <section aria-labelledby="entrance-title" data-testid="entrance">
+    <section className="entrance" aria-labelledby="entrance-title" data-testid="entrance">
       <div className="screen-head">
         <h1 id="entrance-title">{t("entrance.title")}</h1>
         <ScreenHelp screenId="entrance" />
       </div>
       <p>{t("entrance.intro")}</p>
+
+      {access.can("scanner_pass.manage") ? (
+        <ControllersSection key={orgId} orgId={orgId} orgName={orgName} />
+      ) : (
+        <section className="card" id="controllers" aria-labelledby="entrance-controllers-title">
+          <h2 id="entrance-controllers-title">{t("controllers.title")}</h2>
+          <p className="muted" data-testid="controllers-no-access">
+            {t("controllers.noAccess")}
+          </p>
+        </section>
+      )}
 
       <section className="card" id="scanner" aria-labelledby="entrance-scanner-title" data-testid="entrance-scanner">
         <h2 id="entrance-scanner-title">{t("entrance.scanner.title")}</h2>

@@ -149,8 +149,15 @@ type HandlerOptions struct {
 	// (EVENT_CENTER_PUBLIC_URL). Password links of an organizer land there
 	// when it is set and Recipients is wired; otherwise on AppPublicURL.
 	EventCenterURL string
+	// APIPublicURL is the public origin of the HTTP API (API_PUBLIC_URL), the
+	// host of the scanner pairing link. Only scanner.pass_email needs it; when
+	// empty that job fails and retries instead of mailing a dead link.
+	APIPublicURL string
 	// Recipients tells an organizer from a platform user. Optional.
 	Recipients RecipientLookup
+	// PassCodes tells whether the code of a scanner.pass_email letter still
+	// opens its pass. Optional: without it the letter goes unchecked.
+	PassCodes PassCodeChecker
 	// Now is the clock of the letters. Defaults to time.Now; tests set it.
 	Now func() time.Time
 }
@@ -166,7 +173,9 @@ type Handler struct {
 	botUsername  string
 	siteURL      string
 	eventCenter  string // pre-trimmed; empty = console links only
+	apiPublicURL string // pre-trimmed; empty = no scanner pass letters
 	recipients   RecipientLookup
+	passCodes    PassCodeChecker
 	now          func() time.Time
 }
 
@@ -192,7 +201,9 @@ func NewHandler(opts HandlerOptions) *Handler {
 		botUsername:  strings.TrimPrefix(strings.TrimSpace(opts.BotUsername), "@"),
 		siteURL:      strings.TrimRight(strings.TrimSpace(opts.OnboardingSiteURL), "/"),
 		eventCenter:  strings.TrimRight(strings.TrimSpace(opts.EventCenterURL), "/"),
+		apiPublicURL: strings.TrimRight(strings.TrimSpace(opts.APIPublicURL), "/"),
 		recipients:   opts.Recipients,
+		passCodes:    opts.PassCodes,
 		now:          now,
 	}
 }

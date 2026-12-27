@@ -54,6 +54,21 @@ const RefreshTokenWirePrefix = "sdr_"
 // refresh issues a new one, so the term slides.
 const RefreshTokenTTL = 30 * 24 * time.Hour
 
+// StandingRefreshTokenTTL is the same for a device of a standing pass: such a
+// controller works at every event of the organization, and there may be months
+// between two of them. Revoking the pass or the device still cuts it off at
+// once.
+const StandingRefreshTokenTTL = 400 * 24 * time.Hour
+
+// refreshTTL is how long a refresh token of a device lives; passKind is the
+// kind of its pass, nil for the personal phone of an organizer.
+func refreshTTL(passKind *string) time.Duration {
+	if passKind != nil && *passKind == PassKindStanding {
+		return StandingRefreshTokenTTL
+	}
+	return RefreshTokenTTL
+}
+
 // NewRefreshToken returns a fresh refresh token and the SHA-256 hex of it.
 func NewRefreshToken() (raw, hashHex string, err error) {
 	var b [tokenBytes]byte

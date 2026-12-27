@@ -14,6 +14,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/contactform"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/conversions"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/doorreminder"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventwatch"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/guestlist"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/guestlistteam"
@@ -64,6 +65,7 @@ func seedPeriodicJobs(ctx context.Context, pool *pgxpool.Pool, cfg *config.Confi
 		{guestlist.JobType, guestlist.ScheduleInitialJob},
 		{guestlistteam.JobType, guestlistteam.ScheduleInitialJob},
 		{scanreport.JobType, scanreport.ScheduleInitialJob},
+		{doorreminder.JobType, doorreminder.ScheduleInitialJob},
 		{opswatchdog.JobType, opswatchdog.ScheduleInitialJob},
 	}
 	for _, s := range seeds {

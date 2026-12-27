@@ -695,6 +695,8 @@ var orgIsolationAuditedSafe = map[string]string{
 	"PATCH /v1/organizations/{org_id}/scanner/passes/{pass_id}":     "hscannerapp",
 	"DELETE /v1/organizations/{org_id}/scanner/passes/{pass_id}":    "hscannerapp",
 	"POST /v1/organizations/{org_id}/scanner/passes/{pass_id}/link": "hscannerapp",
+	// Covered by TestScannerAppStanding_SendEmail.
+	"POST /v1/organizations/{org_id}/scanner/passes/{pass_id}/send-email": "hscannerapp",
 
 	// hiam membership routes: the {org_id} is ignored by the handlers (H1/H2 of the
 	// audit). Owned by SEC-1, covered by its memberships_cross_org_integration_test.go.

@@ -226,7 +226,7 @@ func loadDeviceCtx(ctx context.Context, db gen.DBTX, d Device) (deviceCtx, error
 		if r.PassLabel != nil {
 			dc.gate = *r.PassLabel
 		}
-		if r.PassKind != nil && *r.PassKind == PassKindStandard {
+		if r.PassKind != nil && *r.PassKind != PassKindDemo {
 			dc.validFrom = r.PassValidFrom
 		}
 		dc.showNames = r.ShowGuestNames

@@ -136,6 +136,8 @@ func TestManagerPermissions0129_OrganizerPassesEveryEventCenterGate(t *testing.T
 		{"scanner_pass.manage", http.MethodPatch, orgPath + "/scanner/passes/" + random, `{"label":"x"}`},
 		{"scanner_pass.manage", http.MethodDelete, orgPath + "/scanner/passes/" + random, ""},
 		{"scanner_pass.manage", http.MethodPost, orgPath + "/scanner/passes/" + random + "/link", ""},
+		{"scanner_pass.manage", http.MethodPost, orgPath + "/scanner/passes/" + random + "/send-email", `{}`},
+		{"scanner_pass.manage", http.MethodGet, orgPath + "/scanner-overview?event_id=x", ""},
 	}
 
 	for _, g := range gates {

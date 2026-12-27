@@ -153,7 +153,7 @@ func (h *Handler) HandleMe(w http.ResponseWriter, r *http.Request) {
 		writeUnauthorized(w, r)
 		return
 	}
-	me, err := scannerapp.Describe(r.Context(), h.DB, d)
+	me, err := scannerapp.DescribeAt(r.Context(), h.DB, d, h.now())
 	if errors.Is(err, scannerapp.ErrPassNotFound) {
 		h.Logger.Warn("scannerapp: pass of an authenticated device not found", "device_id", d.ID.String())
 		writeUnauthorized(w, r)

@@ -20,6 +20,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/http/openapi"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/analytics"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/doorbutton"
 )
 
 // pendingInviteTTL is how long the bot waits for the e-mail after a person
@@ -144,6 +145,9 @@ type Bot struct {
 	// spLocks serializes the presses of the controller-pass wizard per person,
 	// so a double tap on "sp:d:<n>" makes one pass, not two.
 	spLocks keyedMutex
+	// spPaired remembers when a person last got the link of their own phone
+	// (spPairKey -> time.Time), so a double tap makes one code.
+	spPaired sync.Map
 	// serial runs one account's updates one at a time, in order (serial.go).
 	serial *userSerial
 	// route handles one admitted update inside its sender's turn; tests
@@ -609,7 +613,7 @@ func (b *Bot) handleCallback(ctx context.Context, cq *models.CallbackQuery) {
 	msgID := cq.Message.Message.ID
 	// A button of a message that is no longer the live one does nothing
 	// (feed.go): the person is told to carry on below.
-	if !b.feed.admit(chatID, msgID, int64(cq.Message.Message.Date)) {
+	if !doorbutton.Is(cq.Data) && !b.feed.admit(chatID, msgID, int64(cq.Message.Message.Date)) {
 		b.refuseStalePress(ctx, cq)
 		return
 	}

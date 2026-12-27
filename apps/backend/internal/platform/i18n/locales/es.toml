@@ -7410,7 +7410,7 @@ other = "<b>Pedidos y devoluciones</b>\nMira los pedidos de tus compradores, dev
 other = "<b>Promoción</b>\nEstas herramientas te ayudan a vender más entradas."
 
 ["bot.mn.door_title"]
-other = "<b>Entrada al evento</b>\nComprueba las entradas en la puerta y mira la lista de invitados."
+other = "<b>Entrada al evento</b>\nAñade controladores que escanean las entradas en la puerta y mira la lista de invitados."
 
 ["bot.mn.meta_ok"]
 other = "Meta: conectado"
@@ -8291,13 +8291,13 @@ other = "🛂 Controladores"
 other = "📲 App de control"
 
 ["bot.scan.list_head"]
-other = "<b>Pases de controladores</b>\n{{.Name}}\n\nUn pase permite al personal de la puerta comprobar entradas con la app escáner. Tú envías un enlace y no hace falta ninguna cuenta."
+other = "<b>Controladores</b>\n{{.Name}}"
 
 ["bot.scan.list_empty"]
-other = "Todavía no hay pases. Pulsa «Nuevo pase»."
+other = "Todavía no hay controladores. Pulsa «Añadir controlador»."
 
 ["bot.scan.list_more"]
-other = "No se muestran {{.Count}} pases más antiguos."
+other = "No se muestran {{.Count}} controladores antiguos."
 
 ["bot.scan.privacy_title"]
 other = "Privacidad de asistentes"
@@ -8324,37 +8324,28 @@ other = "No se pudo verificar el ajuste. Inténtalo de nuevo."
 other = "Reintentar"
 
 ["bot.scan.new_btn"]
-other = "➕ Nuevo pase"
+other = "➕ Añadir controlador"
 
 ["bot.scan.list_btn"]
-other = "Pases"
+other = "Controladores"
 
 ["bot.scan.cancel_btn"]
 other = "Cancelar"
 
-["bot.scan.next_btn"]
-other = "Siguiente »"
-
-["bot.scan.label_q"]
-other = "Pon nombre al nuevo pase de «{{.Name}}». Por ejemplo: Puerta principal. Envía el nombre en un mensaje."
-
 ["bot.scan.err_label_empty"]
-other = "El nombre está vacío. Envía un nombre de hasta 80 caracteres."
+other = "El nombre está vacío. Escribe un nombre de hasta 80 caracteres."
 
 ["bot.scan.err_label_long"]
-other = "El nombre es demasiado largo. Envía un nombre de hasta 80 caracteres."
+other = "El nombre es demasiado largo. Escribe un nombre de hasta 80 caracteres."
 
 ["bot.scan.dates_q"]
-other = "<b>{{.Label}}</b>\n\n¿Qué fechas comprobará este pase? Pulsa una fecha para activarla o desactivarla.\n\nFechas activas: {{.Count}}."
+other = "<b>{{.Name}}</b>\n\n¿Qué fechas controla este controlador? Pulsa una fecha para activarla o desactivarla y después «Guardar».\n\nFechas activas: {{.Count}}."
 
 ["bot.scan.dates_none"]
-other = "«{{.Name}}» no tiene fechas próximas, así que el pase no tiene nada que comprobar. Añade una fecha y vuelve a intentarlo."
+other = "«{{.Name}}» no tiene fechas próximas, así que no hay nada que controlar."
 
 ["bot.scan.err_dates_none"]
 other = "Activa al menos una fecha."
-
-["bot.scan.devices_q"]
-other = "¿Cuántos teléfonos pueden usar este pase a la vez?"
 
 ["bot.scan.st_on"]
 other = "activo"
@@ -8369,70 +8360,67 @@ other = "cerrado"
 other = "<b>{{.Label}}</b>: {{.State}}"
 
 ["bot.scan.line_window"]
-other = "Horario: {{.When}} – {{.Until}}"
+other = "Funciona: {{.When}} – {{.Until}}"
 
 ["bot.scan.line_phones"]
-other = "Teléfonos: {{.N}} de {{.Total}}"
+other = "teléfonos: {{.N}} de {{.Total}}"
 
 ["bot.scan.line_dates"]
 other = "Fechas: {{.Count}}"
 
 ["bot.scan.note_off"]
-other = "El pase está desactivado. Los teléfonos pueden enviar sus últimos escaneos durante 24 horas. Para activarlo de nuevo, pulsa «Nuevo enlace»."
+other = "Desactivado. El teléfono puede enviar sus últimos escaneos durante 24 horas. Para activarlo de nuevo, pulsa «Activar y crear un enlace nuevo»."
 
 ["bot.scan.note_closed"]
-other = "El horario del pase ha terminado. Los teléfonos pueden enviar sus últimos escaneos durante 24 horas. Para abrir el pase de nuevo, amplía el horario."
+other = "El tiempo de trabajo ha terminado. El teléfono puede enviar sus últimos escaneos durante 24 horas. Para abrirlo de nuevo, amplía el tiempo en Ajustes."
 
 ["bot.scan.off_btn"]
-other = "Desactivar"
+other = "⛔ Desactivar"
 
 ["bot.scan.link_btn"]
-other = "Nuevo enlace"
-
-["bot.scan.ext_btn"]
-other = "+{{.Hours}} h"
+other = "🔗 Nuevo enlace"
 
 ["bot.scan.devs_btn"]
 other = "Teléfonos ({{.N}})"
 
 ["bot.scan.back_card_btn"]
-other = "Pase"
+other = "Controlador"
 
 ["bot.scan.created"]
-other = "El pase «{{.Label}}» está listo. Reenvía el enlace o el código QR al controlador."
+other = "✅ Controlador «{{.Name}}» añadido. Envíale el enlace."
 
 ["bot.scan.link_text"]
-other = "<b>{{.Label}}</b>\n\nEnlace para el controlador:\n<code>{{.URL}}</code>\n\nSi el enlace no abre la app, el controlador escribe en la app este código:\n<code>{{.Code}}</code>\n\nEl enlace sirve para {{.N}} teléfonos."
+other = "<b>{{.Name}}</b>\n\nVas a escanear las entradas en la puerta. Instala la app (Android: {{.Android}} iPhone: {{.IOS}}) y abre este enlace en tu teléfono:\n<code>{{.URL}}</code>\n\nSi el enlace no abre la app, escribe este código en la app:\n<code>{{.Code}}</code>"
 
 ["bot.scan.link_done"]
-other = "El nuevo enlace está listo. El enlace anterior ya no funciona."
+other = "El nuevo enlace está listo. El anterior ya no funciona."
 
 ["bot.scan.confirm_off"]
-other = "¿Desactivar el pase? Los teléfonos vinculados perderán el acceso a nuevas entradas."
+other = "¿Desactivar a este controlador? Su teléfono ya no podrá dar acceso a nadie."
 
 ["bot.scan.confirm_remove"]
-other = "¿Quitar este teléfono? Podrían perderse los registros pendientes. Sincroniza el teléfono primero."
+other = "¿Quitar el teléfono? Los escaneos sin enviar pueden perderse. Sincroniza primero el teléfono."
 
 ["bot.scan.confirm_no"]
-other = "Volver"
+other = "Atrás"
 
 ["bot.scan.confirm_yes"]
 other = "Confirmar"
 
 ["bot.scan.off_done"]
-other = "El pase está desactivado. Los teléfonos pueden enviar sus escaneos durante 24 horas. Para activarlo de nuevo, pulsa «Nuevo enlace»."
+other = "Desactivado. El teléfono puede enviar escaneos durante 24 horas. Para activarlo de nuevo, pulsa «Activar y crear un enlace nuevo»."
 
 ["bot.scan.ext_done"]
-other = "Hecho. El pase funciona hasta {{.Until}}."
+other = "Listo. Funciona hasta {{.Until}}."
 
 ["bot.scan.ext_none"]
-other = "Este pase no tiene hora de fin que ampliar."
+other = "No hay hora de fin, no hay nada que ampliar."
 
 ["bot.scan.devs_head"]
-other = "<b>Teléfonos del pase «{{.Label}}»</b>\nAhora: {{.N}} de {{.Total}}."
+other = "<b>Teléfonos de {{.Label}}</b>\nAhora: {{.N}} de {{.Total}}."
 
 ["bot.scan.devs_none"]
-other = "Ningún teléfono usa todavía este pase."
+other = "Todavía no hay ningún teléfono conectado."
 
 ["bot.scan.dev_line"]
 other = "• {{.Name}}: última actividad {{.When}}"
@@ -8447,13 +8435,13 @@ other = "Teléfono"
 other = "Quitar: {{.Name}}"
 
 ["bot.scan.dev_removed"]
-other = "Teléfono eliminado. El enlace anterior del pase ha caducado. Crea otro para conectar más teléfonos."
+other = "Teléfono quitado. El enlace anterior ya no funciona; crea uno nuevo para conectar."
 
 ["bot.scan.err_revoked"]
-other = "El pase está desactivado. Pulsa «Nuevo enlace» para activarlo de nuevo."
+other = "Este controlador está desactivado. Pulsa «Activar y crear un enlace nuevo» para activarlo."
 
 ["bot.scan.err_window_ended"]
-other = "El horario del pase ha terminado. Primero amplía el horario y después crea un nuevo enlace."
+other = "El tiempo de trabajo ha terminado. Amplíalo primero y luego crea un enlace."
 
 ["bot.scan.err_window"]
 other = "La hora de fin no es válida. Inténtalo de nuevo."
@@ -8465,7 +8453,7 @@ other = "Una de las fechas ya no está disponible. Empieza de nuevo."
 other = "Tu cuenta no tiene permiso para comprobar entradas en esta organización."
 
 ["bot.scan.gone"]
-other = "Este pase ya no existe o es de otra organización."
+other = "Este controlador ya no existe o pertenece a otra organización."
 
 ["bot.scan.dev_gone"]
 other = "Este teléfono ya no existe o ya se quitó."
@@ -8516,19 +8504,16 @@ other = "Acceso: limitado"
 other = "No hay nada marcado."
 
 ["bot.scan.entry_btn"]
-other = "🚪 Cambiar el acceso"
-
-["bot.scan.entry_limit_btn"]
-other = "🚪 Limitar por categorías"
+other = "🚪 Esta puerta solo para algunas categorías"
 
 ["bot.scan.advice"]
-other = "💡 Esta fecha ya tiene un pase. Asigna categorías al acceso: es la única forma de evitar un doble paso sin conexión."
+other = "💡 Ten al menos dos teléfonos en la puerta: si uno falla, el otro sigue."
 
 ["bot.scan.entry_q_tiers"]
-other = "<b>Acceso del pase «{{.Label}}»</b>\n\nMarca las categorías que pasan por este acceso. Si no marcas nada, pasan todas las categorías. Las marcas se aplican a todas las fechas del pase."
+other = "<b>Puerta de {{.Label}}</b>\n\nMarca las categorías que admite esta puerta. Por ejemplo, la puerta VIP solo admite VIP. Sin marcas admite todas. Las marcas valen para todas las fechas."
 
 ["bot.scan.entry_q_sectors"]
-other = "<b>Acceso del pase «{{.Label}}»</b>\n\nMarca los sectores que pasan por este acceso. Si no marcas nada, pasan todas las entradas. Una entrada sin asiento pasa con cualquier selección de sectores. Las marcas se aplican a todas las fechas del pase."
+other = "<b>Puerta de {{.Label}}</b>\n\nMarca los sectores que admite esta puerta. Sin marcas admite todas las entradas. Una entrada sin asiento pasa con cualquier selección. Las marcas valen para todas las fechas."
 
 ["bot.scan.entry_all_btn"]
 other = "Todas las categorías"
@@ -8563,11 +8548,8 @@ other = "La fecha {{.Date}} no tiene ningún sector marcado. Marca también un s
 ["bot.scan.err_entry_pick"]
 other = "Marca al menos una opción o pulsa «Todas las categorías»."
 
-["bot.scan.err_entry_again"]
-other = "Tu selección de acceso anterior ya no sirve. Elige el acceso otra vez."
-
 ["bot.scan.err_entry_changed"]
-other = "El pase cambió mientras elegías. Revisa las marcas otra vez."
+other = "El controlador cambió mientras elegías. Revisa las marcas."
 
 ["bot.scan.err_tier"]
 other = "Las categorías de una fecha han cambiado. Elige el acceso otra vez."
@@ -8640,9 +8622,6 @@ other = "No se pudo cargar la lista. Pulsa «Reintentar»."
 
 ["bot.handover.save_failed"]
 other = "No se pudo confirmar el cambio. Comprueba la marca actual antes de volver a intentarlo."
-
-["bot.hp.i.gs.controllers"]
-other = "Abre los pases del personal de la puerta para este evento."
 
 ["bot.mn.invite_run_btn"]
 other = "⚠ Continuar el envío de invitaciones"
@@ -9111,3 +9090,282 @@ other = "Este grupo no tiene anuncios."
 
 ["bot.hp.i.sa.ads"]
 other = "tus anuncios en Meta: el resumen de la semana y las campañas."
+
+["bot.scan.home_text"]
+other = "<b>Controladores</b>\nLas personas que escanean las entradas en la puerta. Un controlador es un enlace para un teléfono. Elige una fecha para ver quién la controla."
+
+["bot.scan.home_none"]
+other = "Todavía no hay fechas próximas."
+
+["bot.scan.date_btn"]
+other = "{{.When}} · {{.Name}} · 📱 {{.N}}"
+
+["bot.scan.standing_btn"]
+other = "⭐ Controladores permanentes ({{.N}})"
+
+["bot.scan.pair_btn"]
+other = "📲 Conectar mi teléfono"
+
+["bot.scan.standing_text"]
+other = "<b>Controladores permanentes</b>\nUn controlador permanente controla todos los eventos de la organización, también los futuros."
+
+["bot.scan.standing_none"]
+other = "Todavía no hay ninguno."
+
+["bot.scan.date_text"]
+other = "<b>{{.Name}}</b>\n{{.When}}, {{.Venue}}\nTeléfonos conectados: {{.N}}. Entradas: {{.Total}}."
+
+["bot.scan.date_none"]
+other = "Todavía no hay controladores para esta fecha."
+
+["bot.scan.date_gone"]
+other = "Esta fecha ya no está entre las próximas."
+
+["bot.scan.date_standing"]
+other = "También la controlan los controladores permanentes:"
+
+["bot.scan.new_date_btn"]
+other = "➕ Añadir controlador para esta fecha"
+
+["bot.scan.list_date"]
+other = "{{.When}} — teléfonos: {{.N}}"
+
+["bot.scan.ctl_line"]
+other = "<b>{{.Name}}</b> · {{.Label}} · {{.State}}"
+
+["bot.scan.kind_once"]
+other = "puntual"
+
+["bot.scan.kind_standing"]
+other = "permanente"
+
+["bot.scan.phone_on"]
+other = "teléfono conectado"
+
+["bot.scan.phone_off"]
+other = "teléfono sin conectar"
+
+["bot.scan.phone_seen"]
+other = "teléfono activo por última vez {{.When}}"
+
+["bot.scan.add_q"]
+other = "¿A quién quieres añadir?\n\nPara un evento: controla solo sus fechas.\nPermanente: controla todos los eventos, también los futuros."
+
+["bot.scan.add_event_btn"]
+other = "🎫 Para un evento"
+
+["bot.scan.kind_q"]
+other = "<b>{{.Name}}</b>\n\n¿A quién quieres añadir? Un controlador puntual controla solo esto. Uno permanente controla todos los eventos, también los futuros."
+
+["bot.scan.kind_event_btn"]
+other = "🎫 Para este evento"
+
+["bot.scan.kind_date_btn"]
+other = "🎫 Para esta fecha"
+
+["bot.scan.kind_standing_btn"]
+other = "⭐ Permanente"
+
+["bot.scan.pick_q"]
+other = "¿Para qué evento?"
+
+["bot.scan.name_q_event"]
+other = "<b>{{.Name}}</b>\n\nEscribe el nombre del controlador. Por ejemplo: Ana."
+
+["bot.scan.name_q_date"]
+other = "<b>{{.Name}}</b>\n\nEscribe el nombre del controlador. Por ejemplo: Ana."
+
+["bot.scan.name_q_standing"]
+other = "<b>Controlador permanente</b>\n\nEscribe el nombre del controlador. Por ejemplo: Ana."
+
+["bot.scan.name_all_dates"]
+other = "El controlador controlará todas las fechas próximas de este evento ({{.Count}}). Puedes cambiarlas después."
+
+["bot.scan.term_q"]
+other = "<b>{{.Name}}</b>\n\n¿Cuánto tiempo debe trabajar este controlador permanente?"
+
+["bot.scan.term_1m"]
+other = "1 mes"
+
+["bot.scan.term_3m"]
+other = "3 meses"
+
+["bot.scan.term_1y"]
+other = "1 año"
+
+["bot.scan.term_date"]
+other = "Hasta otra fecha"
+
+["bot.scan.term_none"]
+other = "Sin fecha de fin"
+
+["bot.scan.termdate_q"]
+other = "<b>{{.Name}}</b>\n¿Hasta qué día debe trabajar el controlador?"
+
+["bot.scan.share_text"]
+other = "{{.Name}}, vas a escanear las entradas en la puerta. Instala la app (Android: {{.Android}} iPhone: {{.IOS}}) y abre el enlace en tu teléfono. Código: {{.Code}}"
+
+["bot.scan.send_btn"]
+other = "📤 Enviar"
+
+["bot.scan.send_tg_btn"]
+other = "📤 Enviar por Telegram"
+
+["bot.scan.send_wa_btn"]
+other = "💬 Enviar por WhatsApp"
+
+["bot.scan.send_mail_btn"]
+other = "✉️ Enviar por correo"
+
+["bot.scan.another_btn"]
+other = "➕ Añadir otro controlador"
+
+["bot.scan.name_btn"]
+other = "👤 {{.Name}}"
+
+["bot.scan.link_q"]
+other = "<b>{{.Name}}</b>\nTeléfonos conectados: {{.N}} de {{.Total}}. ¿Qué pasa con el teléfono conectado?\n\nSustituir: el anterior controla entradas hasta que se conecte el nuevo. Después, durante 24 horas, solo puede enviar los controles que hizo sin conexión.\nConservar: el anterior sigue funcionando y el nuevo enlace solo sirve si queda un hueco libre."
+
+["bot.scan.link_keep_btn"]
+other = "Conservar el teléfono anterior"
+
+["bot.scan.link_replace_btn"]
+other = "Sustituir el teléfono"
+
+["bot.scan.email_q"]
+other = "Escribe el correo de {{.Name}}."
+
+["bot.scan.email_bad"]
+other = "Esto no parece un correo. Escríbelo otra vez."
+
+["bot.scan.email_sent"]
+other = "✉️ El correo va camino de {{.Email}}."
+
+["bot.scan.email_gone"]
+other = "El bot ya no guarda este enlace. Crea uno nuevo y envíalo."
+
+["bot.scan.email_code"]
+other = "Este enlace ya no funciona. Crea uno nuevo."
+
+["bot.scan.email_limit"]
+other = "Demasiados correos por ahora. Inténtalo en una hora o envía el enlace de otra forma."
+
+["bot.scan.line_term"]
+other = "Funciona hasta {{.Until}}"
+
+["bot.scan.line_noterm"]
+other = "Sin fecha de fin"
+
+["bot.scan.cfg_btn"]
+other = "⚙️ Ajustes"
+
+["bot.scan.cfg_text"]
+other = "<b>Ajustes: {{.Name}}</b>"
+
+["bot.scan.cfg_dates_btn"]
+other = "📅 Fechas"
+
+["bot.scan.cfg_dates"]
+other = "<b>Fechas</b>: qué fechas controla este controlador."
+
+["bot.scan.cfg_entry"]
+other = "<b>Categorías</b>: esta puerta puede dar acceso solo a algunas categorías. Por ejemplo, la puerta VIP solo admite VIP."
+
+["bot.scan.cfg_ext"]
+other = "<b>Tiempo</b>: funciona hasta {{.Now}}. Ampliado 2 horas: hasta {{.Until}}. Ampliado 6 horas: hasta {{.Until6}}."
+
+["bot.scan.cfg_noext"]
+other = "<b>Tiempo</b>: no hay hora de fin, así que no hay nada que ampliar."
+
+["bot.scan.cfg_term_btn"]
+other = "⏰ Cambiar la fecha de fin"
+
+["bot.scan.cfg_term"]
+other = "<b>Fecha de fin</b>: hasta cuándo trabaja este controlador."
+
+["bot.scan.cfg_names"]
+other = "<b>Nombres de invitados</b>: el controlador ve el nombre del invitado al escanear."
+
+["bot.scan.cfg_names_on_btn"]
+other = "👤 Mostrar nombres"
+
+["bot.scan.cfg_names_off_btn"]
+other = "🙈 Ocultar nombres"
+
+["bot.scan.cfg_standing"]
+other = "Controlador permanente: todos los eventos y categorías, también los futuros."
+
+["bot.scan.ext2_btn"]
+other = "Ampliar 2 horas"
+
+["bot.scan.ext6_btn"]
+other = "Ampliar 6 horas"
+
+["bot.scan.saved"]
+other = "Guardado."
+
+["bot.scan.dates_save_btn"]
+other = "Guardar"
+
+["bot.scan.err_dates_entry"]
+other = "El límite por categorías no se puede pasar a una fecha nueva. Cambia primero las categorías en Ajustes y después las fechas."
+
+["bot.scan.pair_need_member"]
+other = "Solo un propietario o gestor de esta organización puede conectar su propio teléfono. Estás aquí como administrador de la plataforma. Añade un controlador y abre su enlace en tu teléfono."
+
+["bot.hp.i.ec.controllers"]
+other = "Quién escanea las entradas de este evento. Añade un controlador y envíale el enlace."
+
+["bot.hp.i.sd.controllers"]
+other = "Las personas que escanean entradas: puntuales para una fecha y permanentes para todos los eventos. Añade, envía el enlace y desactiva."
+
+["bot.doorrem.title_day"]
+other = "🛂 <b>Las puertas abren pronto. ¿Quién controla las entradas?</b>"
+
+["bot.doorrem.title_soon"]
+other = "🔴 <b>Faltan menos de 3 horas para abrir puertas y no hay ningún teléfono conectado para controlar las entradas.</b>"
+
+["bot.doorrem.org"]
+other = "Organización: {{.Name}}"
+
+["bot.doorrem.date"]
+other = "<b>{{.Name}}</b>\n{{.When}}{{if .Doors}}, puertas {{.Doors}}{{end}}{{if .Venue}} · {{.Venue}}{{end}}"
+
+["bot.doorrem.phones"]
+other = "📱 Teléfonos conectados: {{.N}}"
+
+["bot.doorrem.none"]
+other = "No hay controladores añadidos para esta fecha."
+
+["bot.doorrem.more"]
+other = "…y {{.N}} más"
+
+["bot.doorrem.more_dates"]
+other = "…y {{.N}} fechas más. Están todas en «Controladores»."
+
+["bot.doorrem.standing_head"]
+other = "<b>Controladores permanentes</b> (controlan todos los eventos)"
+
+["bot.doorrem.standing_note"]
+other = "¿Alguno ya no trabaja contigo? Desactívalo en «Controladores»."
+
+["bot.doorrem.soon_hint"]
+other = "Abre el enlace del controlador en su teléfono o conecta el tuyo."
+
+["bot.doorrem.add_date_btn"]
+other = "➕ Controlador: {{.When}} · {{.Name}}"
+
+["bot.scan.on_btn"]
+other = "🔌 Activar y crear un enlace nuevo"
+
+["bot.scan.err_label_link"]
+other = "El nombre no puede contener una dirección web. Escribe solo el nombre del controlador."
+
+["bot.scan.link_term"]
+other = "El enlace funciona 7 días y para un solo teléfono."
+
+["bot.scan.link_term_many"]
+other = "El enlace funciona 7 días."
+
+["bot.scan.link_q_off"]
+other = "<b>{{.Name}}</b>\nEste controlador está desactivado. Un enlace nuevo lo activa de nuevo. ¿Qué pasa con el teléfono anterior?\n\nSustituir: el teléfono anterior ya no podrá controlar entradas.\nConservar: el teléfono anterior vuelve a funcionar y el nuevo enlace solo sirve si queda un hueco libre."

@@ -69,24 +69,15 @@ func devicePass(d Device) *uuid.UUID {
 // ListSessions lists the dates d sees, by start then id: for an organizer
 // device the scheduled, completed and cancelled dates of its organization
 // that ended at most OrganizerSessionsPast ago and every later one; for a
-// pass device the dates of its pass. Partner dates (sales_mode external) and
+// pass device the dates of its pass (a standing pass: every date an organizer
+// device sees). Partner dates (sales_mode external) and
 // drafts are never listed. With more than SessionListLimit dates the ones
 // nearest to now are returned and hasMore is true.
 func ListSessions(ctx context.Context, db gen.DBTX, d Device, now time.Time) ([]AppSession, bool, error) {
-	rows, err := gen.New(db).ListScannerAppSessions(ctx, d.OrgID, devicePass(d), now.Add(-OrganizerSessionsPast), now, SessionListLimit+1)
+	rows, hasMore, err := listSessionRows(ctx, db, d.OrgID, devicePass(d), now)
 	if err != nil {
-		return nil, false, fmt.Errorf("scannerapp: list sessions: %w", err)
+		return nil, false, err
 	}
-	hasMore := len(rows) > SessionListLimit
-	if hasMore {
-		rows = rows[:SessionListLimit]
-	}
-	sort.Slice(rows, func(i, j int) bool {
-		if !rows[i].StartAt.Equal(rows[j].StartAt) {
-			return rows[i].StartAt.Before(rows[j].StartAt)
-		}
-		return bytes.Compare(rows[i].SessionID[:], rows[j].SessionID[:]) < 0
-	})
 	ids := make([]uuid.UUID, 0, len(rows))
 	for _, r := range rows {
 		ids = append(ids, r.SessionID)
@@ -100,6 +91,26 @@ func ListSessions(ctx context.Context, db gen.DBTX, d Device, now time.Time) ([]
 		out = append(out, appSession(r, counters[r.SessionID]))
 	}
 	return out, hasMore, nil
+}
+
+// listSessionRows is the list of ListSessions without its counters: the dates
+// of a device of orgID (passID nil: an organizer device) in date order.
+func listSessionRows(ctx context.Context, db gen.DBTX, orgID uuid.UUID, passID *uuid.UUID, now time.Time) ([]gen.ScannerAppSessionRow, bool, error) {
+	rows, err := gen.New(db).ListScannerAppSessions(ctx, orgID, passID, now.Add(-OrganizerSessionsPast), now, SessionListLimit+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("scannerapp: list sessions: %w", err)
+	}
+	hasMore := len(rows) > SessionListLimit
+	if hasMore {
+		rows = rows[:SessionListLimit]
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if !rows[i].StartAt.Equal(rows[j].StartAt) {
+			return rows[i].StartAt.Before(rows[j].StartAt)
+		}
+		return bytes.Compare(rows[i].SessionID[:], rows[j].SessionID[:]) < 0
+	})
+	return rows, hasMore, nil
 }
 
 // GetSession reads one date d sees (the filter of ListSessions); anything
