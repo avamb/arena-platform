@@ -424,6 +424,7 @@ func decide(v verdictInput) verdictOutput {
 	var o verdictOutput
 	base := v.h.foldRecords(nil, v.exitMode)
 	before := Fold(base, v.h.legacyAt)
+	o.state = before // Early refusals preserve the complete admission history.
 	// ruleReason is rules 3 to 5 (status, category, window).
 	ruleReason := func() string {
 		if s := StatusReason(v.facts); s != "" {
@@ -481,7 +482,7 @@ func decide(v verdictInput) verdictOutput {
 		}
 	case ScanExit:
 		switch s := StatusReason(v.facts); {
-		case !v.exitMode:
+		case !v.exitMode || v.offlineVerdict != "":
 			refuse(ScanReasonExitDisabled)
 		case s != "":
 			refuse(s)
@@ -594,7 +595,7 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 	if !inserted {
 		return out, errRepeat
 	}
-	if in.Kind == ScanUndo {
+	if in.Kind == ScanUndo || o.reason == "refund_pending" || o.reason == ScanReasonNonAdmitting || (in.Kind == ScanExit && rec.Offline) {
 		// Persist the refusal for retries without rewriting ticket projections.
 		out.rec = rec
 		return out, nil

@@ -129,3 +129,42 @@ func TestAdmissionExplicitPaymentOwner201(t *testing.T) {
 		}
 	}
 }
+
+func TestAdmissionFlatRefundBeforeCancellation(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, testPool(t), "pay03fake")
+	q := gen.New(f.pool)
+	for _, amount := range []int64{1000, 4000} {
+		r, err := q.InsertRefund(ctx, f.payment, f.org, amount, "EUR", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.exec(t, "UPDATE refunds SET state='succeeded', succeeded_at=now(),provider_refund_id=id::text WHERE id=$1", r.ID)
+		blocked, err := refunds.AdmissionPending(ctx, f.pool, f.tickets[1])
+		if err != nil || blocked != (amount == 4000) {
+			t.Fatalf("last amount %d pending %v error %v", amount, blocked, err)
+		}
+	}
+}
+
+func TestAdmissionTwoProviderCallsNoOwner(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, testPool(t), "pay03fake")
+	q := gen.New(f.pool)
+	ref := "extra_" + uuid.NewString()
+	pi, err := q.InsertPaymentIntent(ctx, &f.cs, f.org, "pay03fake", &ref, 5000, "EUR", "succeeded", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range []uuid.UUID{f.payment, pi.ID} {
+		r, err := q.InsertRefund(ctx, id, f.org, 5000, "EUR", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.exec(t, "UPDATE refunds SET state='provider_pending',provider_attempts=1,provider_attempted_at=now() WHERE id=$1", r.ID)
+		blocked, err := refunds.AdmissionPending(ctx, f.pool, f.tickets[1])
+		if err != nil || blocked != (i == 1) {
+			t.Fatalf("attempt %d pending %v error %v", i, blocked, err)
+		}
+	}
+}

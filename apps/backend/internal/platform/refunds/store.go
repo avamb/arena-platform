@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 )
 
 // Refund is one refunds row as the engine sees it.
@@ -161,7 +163,7 @@ func getRefund(ctx context.Context, q pgx.Tx, id uuid.UUID, forUpdate bool) (Ref
 	return scanRefund(q.QueryRow(ctx, sql, id))
 }
 
-func getPayment(ctx context.Context, q pgx.Tx, id uuid.UUID) (Payment, error) {
+func getPayment(ctx context.Context, q gen.DBTX, id uuid.UUID) (Payment, error) {
 	return scanPayment(q.QueryRow(ctx, `SELECT `+paymentColumns+` FROM payment_intents WHERE id = $1`, id))
 }
 

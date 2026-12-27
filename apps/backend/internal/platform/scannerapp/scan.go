@@ -107,9 +107,6 @@ func ValidateScan(in ScanInput, deviceKind string) error {
 		return bad("kind")
 	}
 	if o := in.Offline; o != nil {
-		if in.Kind == ScanExit {
-			return bad("offline exit is not supported")
-		}
 		switch o.Verdict {
 		case OfflineAdmitted, OfflineRefused, OfflineNeedsDecision:
 		default:

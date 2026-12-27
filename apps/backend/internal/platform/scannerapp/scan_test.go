@@ -67,6 +67,7 @@ func TestValidateScan(t *testing.T) {
 			s.Code = "X"
 			s.Offline = &OfflineDecision{Verdict: OfflineNeedsDecision, Reason: "not_in_copy"}
 		}), device: KindPass, valid: true},
+		{name: "legacy exit does not invalidate a batch", in: with(ok(ScanExit), func(s *ScanInput) { s.Code = "X"; s.Offline = &OfflineDecision{Verdict: OfflineAdmitted} }), device: KindPass, valid: true},
 		{name: "fact bad verdict", in: with(ok(ScanEntry), func(s *ScanInput) { s.Code = "X"; s.Offline = &OfflineDecision{Verdict: "ok"} }), device: KindPass},
 		{name: "fact reason too long", in: with(ok(ScanEntry), func(s *ScanInput) {
 			s.Code = "X"
@@ -192,6 +193,9 @@ func TestDecide(t *testing.T) {
 			w: want{verdict: VerdictAdmitted}},
 
 		// Exit.
+		{name: "pending check retains first entry", v: verdictInput{kind: ScanCheck, h: entered, facts: TicketFacts{Status: "active", RefundPending: true}}, w: want{verdict: VerdictRefused, reason: "refund_pending", inside: true}},
+		{name: "merchandise refusal retains first entry", v: verdictInput{kind: ScanEntry, h: entered, facts: TicketFacts{Status: "active", NonAdmitting: true}}, w: want{verdict: VerdictRefused, reason: ScanReasonNonAdmitting, inside: true}},
+		{name: "queued exit never clears entry", v: verdictInput{kind: ScanExit, h: entered, exitMode: true, offlineVerdict: OfflineAdmitted, facts: active}, w: want{verdict: VerdictRefused, reason: ScanReasonExitDisabled, inside: true}},
 		{name: "exit without exit mode", v: verdictInput{kind: ScanExit, facts: active, h: entered},
 			w: want{verdict: VerdictRefused, reason: ScanReasonExitDisabled, inside: true}},
 		{name: "exit not inside", v: verdictInput{kind: ScanExit, facts: active, exitMode: true},
