@@ -101,6 +101,19 @@ func TestL3b_SessionSalesMode_APIAndFeed(t *testing.T) {
 	}
 	const goodExternal = `,"sales_mode":"external","external":{"url":"https://www.eventim.de/event/77","seller_name":"Eventim","price_from":39.5,"currency":"EUR"}`
 
+	// The same organizer route used by the session card must support
+	// both directions, including explicit false, without a sales-mode edit.
+	for _, on := range []bool{true, false} {
+		body := "{\"scan_exit_enabled\":false}"
+		if on {
+			body = "{\"scan_exit_enabled\":true}"
+		}
+		code, response := l3bDo(t, srv, http.MethodPatch, base+"/"+f.sessionID.String(), token, "", body)
+		var saved bool
+		if err := pool.QueryRow(ctx, "SELECT scan_exit_enabled FROM sessions WHERE id=$1", f.sessionID).Scan(&saved); err != nil || saved != on || code != http.StatusOK {
+			t.Fatalf("exit toggle %t: %d %v stored=%t err=%v", on, code, response, saved, err)
+		}
+	}
 	// The fixture session owns a tier: it cannot be handed to a partner.
 	st, out := l3bDo(t, srv, http.MethodPatch, base+"/"+f.sessionID.String(), token, "",
 		`{"sales_mode":"external","external":{"url":"https://www.eventim.de/event/1","seller_name":"Eventim"}}`)

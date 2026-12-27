@@ -330,7 +330,7 @@ func (e *Engine) blockScannedAtClaim(ctx context.Context, tx pgx.Tx, id uuid.UUI
 		JOIN payment_intents pi ON pi.id = r.payment_intent_id
 		JOIN tickets t ON (t.id = COALESCE(r.ticket_id, r.cancelled_ticket_id)
 		                   OR (COALESCE(r.ticket_id, r.cancelled_ticket_id) IS NULL
-		                       AND t.checkout_session_id = pi.checkout_session_id AND NOT `+paidByAnotherSQL("pi")+`))
+		                       AND t.checkout_session_id = pi.checkout_session_id))
 		WHERE r.id = $1 AND r.state = 'provider_pending' AND r.provider_refund_id IS NULL AND r.provider_attempts = 0
 		  AND `+refundIgnoresScanSQL+` IS NOT TRUE)
 		ORDER BY id FOR NO KEY UPDATE`, id); err != nil {
@@ -342,7 +342,7 @@ func (e *Engine) blockScannedAtClaim(ctx context.Context, tx pgx.Tx, id uuid.UUI
 		JOIN payment_intents pi ON pi.id = r.payment_intent_id
 		JOIN tickets t ON (t.id = COALESCE(r.ticket_id, r.cancelled_ticket_id)
 		                   OR (COALESCE(r.ticket_id, r.cancelled_ticket_id) IS NULL
-		                       AND t.checkout_session_id = pi.checkout_session_id AND NOT `+paidByAnotherSQL("pi")+`))
+		                       AND t.checkout_session_id = pi.checkout_session_id AND NOT `+otherPaymentAtGateSQL("pi")+`))
 		WHERE r.id = $1 AND r.state = 'provider_pending' AND r.provider_refund_id IS NULL AND r.provider_attempts = 0
 		  AND `+refundIgnoresScanSQL+` IS NOT TRUE
 		  AND `+ticketBlockedForRefundSQL+scannedOrder+` LIMIT 1`, id).Scan(&ticket)

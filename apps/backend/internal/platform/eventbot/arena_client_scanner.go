@@ -8,6 +8,7 @@ package eventbot
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -82,6 +83,27 @@ func (c *ArenaClient) ScannerPassPage(ctx context.Context, jwt string, orgID uui
 	}
 	err := c.do(ctx, http.MethodGet, path, jwt, nil, &out)
 	return out.Passes, out.SectorsEnabled, err
+}
+
+// ScannerPrivacy reads or explicitly sets privacy for the event.
+func (c *ArenaClient) ScannerPrivacy(ctx context.Context, jwt string, org, event uuid.UUID, set *bool) (bool, error) {
+	method := http.MethodGet
+	var body any
+	if set != nil {
+		method = http.MethodPut
+		body = map[string]bool{"enabled": *set}
+	}
+	var out struct {
+		Enabled *bool `json:"enabled"`
+	}
+	err := c.do(ctx, method, scannerBase(org)+"/events/"+event.String()+"/privacy", jwt, body, &out)
+	if err != nil {
+		return false, err
+	}
+	if out.Enabled == nil {
+		return false, fmt.Errorf("missing scanner privacy policy")
+	}
+	return *out.Enabled, nil
 }
 
 // PlanSections finds the seating plan version among the plans of the venue and

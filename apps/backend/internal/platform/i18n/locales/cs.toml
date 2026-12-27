@@ -466,3 +466,28 @@ other = "prodeje obchodu (bez údajů kupujícího)"
 ["salesnotify.bot.kind.shop_delivery"]
 other = "objednávky obchodu k doručení"
 
+
+["bot.scan.privacy_title"]
+other = "Soukromí návštěvníků"
+
+["bot.scan.privacy_on"]
+other = "Jména a poznámky jsou skryté pro všechny termíny."
+
+["bot.scan.privacy_off"]
+other = "Jména podle oprávnění průkazu."
+
+["bot.scan.privacy_hide"]
+other = "Skrýt údaje"
+
+["bot.scan.privacy_show"]
+other = "Použít oprávnění průkazu"
+
+["bot.scan.privacy_confirm"]
+other = "Povolit jména a poznámky ve skeneru pro všechny termíny této akce?"
+
+["bot.scan.privacy_error"]
+other = "Nastavení se nepodařilo ověřit."
+
+["bot.scan.privacy_retry"]
+other = "Zkusit znovu"
+

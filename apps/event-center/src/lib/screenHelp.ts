@@ -62,6 +62,7 @@ export const CARD_HELP: Record<Exclude<ItemId, "status">, { label: MessageKey; t
   pageStats: { label: "pageStats.title", text: "screenHelp.block.pageStats" },
   poster: { label: "poster.title", text: "screenHelp.block.poster" },
   sessions: { label: "event.sessions", text: "screenHelp.block.sessions" },
+  scannerPrivacy: { label: "scannerPrivacy.title", text: "scannerPrivacy.help" },
   salesSwitch: { label: "eventSales.title", text: "screenHelp.block.salesSwitch" },
   materials: { label: "mat.title", text: "screenHelp.block.materials" },
   emailNote: { label: "emailNote.title", text: "screenHelp.block.emailNote" },

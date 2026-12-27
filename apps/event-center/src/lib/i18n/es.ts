@@ -6,6 +6,15 @@ import type { MessageKey } from "@/lib/i18n/en";
  * devolución.
  */
 export const es: Record<MessageKey, string> = {
+  "scannerPrivacy.help": "Oculta los nombres y las notas en el escáner para todas las sesiones. El personal puede buscar entradas por número o código de barras.",
+  "scannerPrivacy.title": "Privacidad de asistentes",
+  "scannerPrivacy.on": "Nombres y notas ocultos en todas las sesiones.",
+  "scannerPrivacy.off": "Los permisos del pase controlan los nombres.",
+  "scannerPrivacy.hide": "Ocultar datos",
+  "scannerPrivacy.show": "Usar permisos del pase",
+  "scannerPrivacy.confirm": "¿Permitir nombres y notas en los escáneres de todas las sesiones del evento?",
+  "scannerPrivacy.error": "No se pudo verificar el ajuste. Inténtalo de nuevo.",
+  "scannerPrivacy.retry": "Reintentar",
   "app.name": "Centro de eventos Arena",
   "nav.skip": "Ir al contenido",
   "nav.events": "Eventos",

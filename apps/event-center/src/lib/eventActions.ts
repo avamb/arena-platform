@@ -25,7 +25,7 @@ export type SectionId = "link" | "sales" | "edit" | "promo" | "more";
 export type ActionId = "edit" | "translations" | "sample" | "orders" | "csv" | "guests" | "funnel" | "qr" | "promo" | "invitations" | "links";
 
 /** A block of the page that is not a button. "status" is the status block: its lines come from `eventStatus.ts`. */
-export type BlockId = "totals" | "pageStats" | "poster" | "sessions" | "salesSwitch" | "materials" | "emailNote" | "referral" | "shopOffers" | "status";
+export type BlockId = "totals" | "pageStats" | "poster" | "sessions" | "salesSwitch" | "scannerPrivacy" | "materials" | "emailNote" | "referral" | "shopOffers" | "status";
 
 export type ItemId = ActionId | BlockId;
 
@@ -51,7 +51,7 @@ export const SECTION_IDS: readonly SectionId[] = ["link", "sales", "edit", "prom
 const SECTION_ITEMS: Record<SectionId, readonly ItemId[]> = {
   link: ["qr"],
   sales: ["orders", "csv", "guests", "funnel", "totals", "pageStats", "shopOffers"],
-  edit: ["edit", "translations", "poster", "sessions", "salesSwitch", "materials", "sample", "emailNote"],
+  edit: ["edit", "translations", "poster", "sessions", "salesSwitch", "scannerPrivacy", "materials", "sample", "emailNote"],
   promo: ["promo", "invitations", "links", "referral"],
   more: ["status"],
 };

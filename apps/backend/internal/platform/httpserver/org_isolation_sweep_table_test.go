@@ -418,6 +418,11 @@ var orgIsolationAuditedSafe = map[string]string{
 	"POST /v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/mark-not-sent":                 "shop subscription",
 	"POST /v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/acknowledge-refund":            "shop subscription",
 
+	// HandlePrivacy filters by event ID and organization for both operations.
+	// TestScannerEventPrivacy exercises a foreign event for both paths.
+	"GET /v1/organizations/{org_id}/scanner/events/{event_id}/privacy": "HandlePrivacy",
+	"PUT /v1/organizations/{org_id}/scanner/events/{event_id}/privacy": "HandlePrivacy",
+
 	// hcatalog tiers, price schedules, bulk pricing: requireSessionInOrg
 	// (hcatalog/tier_org.go, EC-15) and requireEventInOrg; tier_org_isolation_integration_test.go.
 	"DELETE /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/tiers/{id}":             "tiers",

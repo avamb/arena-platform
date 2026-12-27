@@ -47,23 +47,14 @@ func (s *Server) mountBarcodeRoutes(r chi.Router) {
 	}
 }
 
-// mountScannerCallbackRoutes mounts the external-scanner ingest endpoint
-// (feature #293 / S-2).  The route is intentionally OUTSIDE the JWT-gated
-// applyAuth groups because it is authenticated via an agent_feed_tokens
-// bearer presented in the Authorization header rather than a session JWT.
-//
-// Always mounted (handler self-gates on s.feedTokenQueries == nil with a
-// 503 dependency.database_unavailable envelope) so that the route is
-// reachable for the openapi-drift coverage check (feature #278, A-17) and
-// the drift test does not need to wire a *gen.Queries handle (which would
-// cascade and mount every other feed-token-gated route in mount_catalog.go).
-// Mirrors the unconditional-mount + self-gating precedent established by
-// POST /v1/admin/tickets/{id}/delivery/resend (feature #276, A-15).
+// Only the signed MACS callback can ingest legacy scans. Feed tokens are public.
 func (s *Server) mountScannerCallbackRoutes(r chi.Router) {
-	r.Post("/scanner/scan-events", s.handleScannerScanEvents)
+	r.Post("/scanner/scan-events", func(w http.ResponseWriter, r *http.Request) {
+		httputil.WriteJSON(w, http.StatusGone, httputil.ErrorEnvelope("scanner.retired", "legacy scanner endpoint retired", r))
+	})
 	// Scans MACS posts back (task M1): authenticated by the HMAC of the MACS
 	// subscriber named in X-MACS-Subscriber-Id, not by a JWT. Always mounted,
-	// self-gated with 503 like the scanner callback above.
+	// self-gated with 503 if dependencies are missing.
 	r.Post("/macs/scan-events", s.handleMACSScanEvents)
 }
 

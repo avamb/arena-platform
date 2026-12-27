@@ -189,6 +189,8 @@ func (s *Server) mountScannerAppRoutes(r chi.Router) {
 		s.applyAuth(pr, "scanner_pass.manage", "scanner_passes")
 		pr.Post(base+"/passes", s.orgGated(h.HandleCreatePass))
 		pr.Get(base+"/passes", s.orgGated(h.HandleListPasses))
+		pr.Get(base+"/events/{event_id}/privacy", s.orgGated(h.HandlePrivacy))
+		pr.Put(base+"/events/{event_id}/privacy", s.orgGated(h.HandlePrivacy))
 		pr.Get(base+"/passes/{pass_id}", s.orgGated(h.HandleGetPass))
 		pr.Patch(base+"/passes/{pass_id}", s.orgGated(h.HandlePatchPass))
 		pr.Delete(base+"/passes/{pass_id}", s.orgGated(h.HandleRevokePass))

@@ -57,6 +57,7 @@ type CopyTicketBody struct {
 	VIP         bool            `json:"vip"`
 	Message     *string         `json:"message"`
 	State       string          `json:"state"`
+	RefundedAt  *time.Time      `json:"refunded_at,omitempty"`
 	EnteredAt   *time.Time      `json:"entered_at"`
 	Inside      bool            `json:"inside"`
 	FirstEntry  *ScanFirstEntry `json:"first_entry"`
@@ -115,7 +116,7 @@ func buildCopyTickets(in []scannerapp.CopyTicket) []CopyTicketBody {
 	for _, t := range in {
 		b := CopyTicketBody{
 			TicketID: t.TicketID, Number: t.Number, OrderNumber: t.OrderNumber, TierID: t.TierID,
-			Seat: t.Seat, VIP: t.VIP, Message: t.Message, State: t.State, EnteredAt: utcPtr(t.EnteredAt),
+			Seat: t.Seat, VIP: t.VIP, Message: t.Message, State: t.State, RefundedAt: utcPtr(t.RefundedAt), EnteredAt: utcPtr(t.EnteredAt),
 			Inside: t.Inside, HolderName: t.HolderName, Codes: make([]CopyCodeBody, 0, len(t.Codes)),
 		}
 		if f := t.FirstEntry; f != nil {

@@ -16,6 +16,7 @@ import (
 // ScannerCopyPassRow is what the copy reads about the pass of a device on
 // one of its dates.
 type ScannerCopyPassRow struct {
+	ValidFrom      *time.Time
 	Kind           string     `json:"kind"`
 	ValidUntil     *time.Time `json:"valid_until"`
 	ShowGuestNames bool       `json:"show_guest_names"`
@@ -28,7 +29,7 @@ type ScannerCopyPassRow struct {
 }
 
 const getScannerCopyPass = `-- name: GetScannerCopyPass :one
-SELECT p.kind, p.valid_until, p.show_guest_names, ps.all_tiers,
+SELECT p.kind, p.valid_from, p.valid_until, p.show_guest_names, ps.all_tiers,
        COALESCE((SELECT array_agg(pt.tier_id ORDER BY pt.tier_id) FROM scanner_pass_tiers pt
                  WHERE pt.pass_id = p.id AND pt.session_id = ps.session_id), '{}')::uuid[], ps.sector_plan_version_id, s.seating_plan_version_id, ps.sector_keys
 FROM   scanner_passes p
@@ -41,7 +42,7 @@ WHERE  p.id = $1 AND p.org_id = $2
 // Not a date of the pass: pgx.ErrNoRows.
 func (q *Queries) GetScannerCopyPass(ctx context.Context, passID, orgID, sessionID uuid.UUID) (ScannerCopyPassRow, error) {
 	var r ScannerCopyPassRow
-	err := q.db.QueryRow(ctx, getScannerCopyPass, passID, orgID, sessionID).Scan(&r.Kind, &r.ValidUntil,
+	err := q.db.QueryRow(ctx, getScannerCopyPass, passID, orgID, sessionID).Scan(&r.Kind, &r.ValidFrom, &r.ValidUntil,
 		&r.ShowGuestNames, &r.AllTiers, &r.TierIDs, &r.PlanVersionID, &r.CurrentPlanVersionID, &r.SectorKeys)
 	if r.TierIDs == nil {
 		r.TierIDs = []uuid.UUID{}
@@ -242,7 +243,7 @@ const sectorCopyPredicate = ` AND ps.sector_plan_version_id IS NOT NULL AND (t.s
   (prov.kind='seat' AND ss.kind='seat' AND sector_session.id IS NOT NULL AND sx.seat_key IS NOT NULL)))) `
 
 const countScannerCopyTickets = `SELECT count(*) FROM tickets t SECTOR_JOINS
-WHERE t.session_id=$1 AND ($2::boolean OR t.tier_id IS NULL OR t.tier_id=ANY($3::uuid[])) SECTOR_FILTER`
+WHERE t.session_id=$1 AND NOT EXISTS (SELECT 1 FROM ticket_tiers goods WHERE goods.id=t.tier_id AND NOT goods.admits) AND ($2::boolean OR t.tier_id IS NULL OR t.tier_id=ANY($3::uuid[])) SECTOR_FILTER`
 
 func sectorCopySQL(query, parameter string, restricted bool) string {
 	if restricted {
@@ -272,6 +273,7 @@ func (q *Queries) CountScannerCopyTickets(ctx context.Context, sessionID uuid.UU
 // ScannerCopyTicketRow is one ticket as the copy reads it.
 type ScannerCopyTicketRow struct {
 	TicketID       uuid.UUID  `json:"ticket_id"`
+	UseNumber      bool       `json:"use_number"`
 	SystemTicketID int64      `json:"system_ticket_id"`
 	OrderSystemID  *int64     `json:"order_system_id"`
 	TierID         *uuid.UUID `json:"tier_id"`
@@ -281,6 +283,7 @@ type ScannerCopyTicketRow struct {
 	VIP            bool       `json:"vip"`
 	Message        *string    `json:"message"`
 	Status         string     `json:"status"`
+	RefundedAt     *time.Time `json:"refunded_at"`
 	Refunded       bool       `json:"refunded"`
 	UsedAt         *time.Time `json:"used_at"`
 	// Inside and FirstEntryAt are of the app's state row (nil without one).
@@ -293,10 +296,11 @@ type ScannerCopyTicketRow struct {
 	HolderName *string `json:"holder_name"`
 }
 
-const scannerCopyTicketSelect = `SELECT t.id, t.system_ticket_id, o.system_id, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
-       t.status, (t.refund_id IS NOT NULL), t.used_at,
+const scannerCopyTicketSelect = `SELECT t.id, t.system_ticket_id, (NOT EXISTS (SELECT 1 FROM barcodes b WHERE b.ticket_id = t.id)
+  AND NOT EXISTS (SELECT 1 FROM ticket_credentials tc WHERE tc.ticket_id = t.id AND tc.type IN ('ean13','static_qr'))) AS use_number, CASE WHEN NOT ev.scanner_privacy THEN o.system_id END, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN NOT ev.scanner_privacy AND COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
+       t.status, (t.refund_id IS NOT NULL), (SELECT COALESCE(r.settled_at, t.refund_date) FROM refunds r WHERE r.id=t.refund_id AND r.org_id=ev.org_id AND r.state='succeeded'), t.used_at,
        st.inside, st.first_entry_at, fs.gate, fs.controller_name,
-       CASE WHEN $4::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END
+       CASE WHEN NOT ev.scanner_privacy AND $4::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END
 FROM   tickets t
 SECTOR_JOINS
 JOIN   sessions sess ON sess.id = t.session_id
@@ -306,7 +310,7 @@ LEFT   JOIN complimentary_issuances ci ON ci.id = t.complimentary_issuance_id
 LEFT   JOIN orders o                 ON o.id = t.order_id AND o.org_id = ev.org_id
 LEFT   JOIN scanner_ticket_states st ON st.ticket_id = t.id
 LEFT   JOIN scanner_scans fs         ON fs.id = st.first_entry_scan
-WHERE  t.session_id = $1
+WHERE  t.session_id = $1 AND NOT EXISTS (SELECT 1 FROM ticket_tiers goods WHERE goods.id=t.tier_id AND NOT goods.admits)
   AND  ($2::boolean OR t.tier_id IS NULL OR t.tier_id = ANY($3::uuid[]))`
 
 const listScannerCopyTickets = scannerCopyTicketSelect + `
@@ -323,8 +327,8 @@ func (q *Queries) scannerCopyTickets(ctx context.Context, sql string, args ...an
 	var out []ScannerCopyTicketRow
 	for rows.Next() {
 		var r ScannerCopyTicketRow
-		if err := rows.Scan(&r.TicketID, &r.SystemTicketID, &r.OrderSystemID, &r.TierID, &r.SeatSector, &r.SeatRow,
-			&r.SeatNumber, &r.VIP, &r.Message, &r.Status, &r.Refunded, &r.UsedAt, &r.Inside, &r.FirstEntryAt, &r.FirstGate,
+		if err := rows.Scan(&r.TicketID, &r.SystemTicketID, &r.UseNumber, &r.OrderSystemID, &r.TierID, &r.SeatSector, &r.SeatRow,
+			&r.SeatNumber, &r.VIP, &r.Message, &r.Status, &r.Refunded, &r.RefundedAt, &r.UsedAt, &r.Inside, &r.FirstEntryAt, &r.FirstGate,
 			&r.FirstController, &r.HolderName); err != nil {
 			return nil, err
 		}
@@ -461,7 +465,7 @@ type ScannerCopyCategoryRow struct {
 const listScannerCopyCategories = `-- name: ListScannerCopyCategories :many
 SELECT tt.id, tt.name
 FROM   ticket_tiers tt
-WHERE  tt.session_id = $1
+WHERE  tt.session_id = $1 AND tt.admits
   AND  ($2::boolean OR tt.id = ANY($3::uuid[]))
 ORDER  BY tt.name, tt.id
 `

@@ -8602,57 +8602,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Scanner — ingest a batch of scan reports
-         * @description **INTERNAL / TESTING-ONLY** — The production door-admission gate
-         *     is MACS (see AB-50). This endpoint exists for development and
-         *     integration testing only; do not build scanner hardware against it.
-         *
-         *     Accepts up to 500 scan attempts uploaded by an external
-         *     scanner device. The handler:
-         *
-         *       1. Validates the `Authorization: Bearer <agent_feed_token>`
-         *          credential against `agent_feed_tokens` and resolves
-         *          the scanner scope (organization + sales channel).
-         *       2. For each entry:
-         *          - resolves `credential_code` to a `tickets` row of the
-         *            token's organization when possible (unresolved
-         *            credentials, and credentials of a ticket of another
-         *            organization, still produce an audit-only `scan_events`
-         *            row with no event, session or ticket);
-         *          - inserts a `scan_events` row scoped to the token's
-         *            organization, idempotent on
-         *            `(credential_code, scanned_at)`;
-         *          - on a fresh `admitted` insert, flips
-         *            `tickets.used_at` if it was previously NULL and
-         *            emits a `v1.ticket.scanned` outbox event so
-         *            downstream consumers (analytics, reporting
-         *            fan-out) can react.
-         *       3. Touches `agent_feed_tokens.last_used_at` so operators
-         *          can see which scanners are active.
-         *
-         *     Permissions: this endpoint is NOT gated by the standard
-         *     JWT / RBAC stack. Authentication is performed solely via
-         *     the `agentFeedTokenAuth` bearer scheme — the token is a
-         *     long-lived credential bound to a single sales channel and
-         *     treated as the scanner's "scope of authority". An invalid
-         *     or revoked token returns `401 scanner.invalid_token` with
-         *     a `WWW-Authenticate: Bearer realm="arena-scanner"`
-         *     challenge.
-         *
-         *     Idempotency: the `(credential_code, scanned_at)` unique
-         *     constraint declared in `0055_scan_events.sql` collapses
-         *     retried requests to a no-op. The handler still returns 200
-         *     with the original row identifiers so the scanner side can
-         *     acknowledge the batch; side effects
-         *     (`tickets.used_at` update, outbox emit) are suppressed on
-         *     the replay path.
-         *
-         *     Partial-success: per-scan validation errors (bad timestamp,
-         *     bad result enum, missing credential_code) surface on the
-         *     per-entry `ScannerScanResult.error` field rather than
-         *     failing the whole batch. Only request-level failures
-         *     (missing token, invalid JSON, empty batch, oversized
-         *     batch) return a non-200 status with an `ErrorEnvelope` body.
+         * Retired scanner callback
+         * @deprecated
+         * @description This retired endpoint always returns HTTP 410. Historical request and success schemas are retained for client compatibility.
          */
         post: operations["postScannerScanEvents"];
         delete?: never;
@@ -9020,11 +8972,14 @@ export interface paths {
         /**
          * Scanner app - record scans of the door
          * @description Spec 69 appendix C (MA-14). A batch of 1 to 100 records: an entry, an
-         *     exit, a check without a mark, a manual mark, an undo of a mark or the
-         *     decision of a controller. A record without `offline` is a question:
+         *     exit, a check without a mark, a manual mark, a legacy undo request or
+         *     the decision of a controller. New `undo` requests (including queued
+         *     ones from older clients) are refused for both device roles. A valid
+         *     in-scope target yields `nothing_to_undo`. The admission stays recorded.
+         *     Use an online `exit` when enabled for the session. A record without `offline` is a question:
          *     the server decides. A record with `offline` is a fact the phone took
          *     without the server: it is stored always and answered with the server's
-         *     own verdict, but a refusal after the fact is impossible. The key of a
+         *     own verdict, but a recorded admission cannot be erased by a refusal. The key of a
          *     record is the device plus `scan_id`; a repeat of a stored `scan_id`
          *     returns the original verdict with `replayed: true`.
          *
@@ -9205,6 +9160,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/organizations/{org_id}/scanner/events/{event_id}/privacy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read visitor privacy for all event sessions
+         * @description Requires scanner_pass.manage in this organization. Privacy overrides all scanner name permissions and hides private messages.
+         */
+        get: operations["readScannerEventPrivacy"];
+        /**
+         * Set visitor privacy for all event sessions
+         * @description Requires scanner_pass.manage in this organization. Privacy overrides all scanner name permissions and hides private messages.
+         */
+        put: operations["setScannerEventPrivacy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/scanner/passes": {
         parameters: {
             query?: never;
@@ -9335,6 +9314,27 @@ export interface paths {
          *     `Cache-Control: no-store`, `Referrer-Policy: no-referrer`.
          */
         get: operations["getScannerPairPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan/pair/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner pairing page with a trailing slash
+         * @description Same public fallback as /scan/pair. Serves the page directly without a
+         *     redirect so the pairing code stays in the browser fragment.
+         */
+        get: operations["getScannerPairPageTrailingSlash"];
         put?: never;
         post?: never;
         delete?: never;
@@ -31041,9 +31041,14 @@ export interface components {
              */
             sales_end_at: string;
             /**
+             * @description Enable online exit scans and re-entry for this session. Disabled by default. Omit on update to keep the current setting.
+             * @example false
+             */
+            scan_exit_enabled?: boolean;
+            /**
              * Format: date-time
              * @description When the venue opens its doors (RFC 3339, UTC), or null when the
-             *     organizer did not say. Display only; never after start_at.
+             *     organizer did not specify a time. Admission defaults to one hour before start_at.
              * @example 2026-08-15T17:30:00Z
              */
             doors_open_at: string | null;
@@ -31397,6 +31402,11 @@ export interface components {
              * @example 2026-08-15T18:00:00Z
              */
             sales_end_at?: string | null;
+            /**
+             * @description Enable online exit scans and re-entry for this session. Disabled by default. Omit on update to keep the current setting.
+             * @example false
+             */
+            scan_exit_enabled?: boolean;
             /**
              * Format: date-time
              * @description When the venue opens its doors (RFC 3339). Absent keeps the
@@ -39177,6 +39187,11 @@ export interface components {
             entered_at: string | null;
             /** @description True when the person is inside now (with the exit mode; without it, the same as "passed"). */
             inside: boolean;
+            /**
+             * Format: date-time
+             * @description UTC time of the completed refund, omitted if unknown or not refunded.
+             */
+            refunded_at?: string;
             /** @description The first pass; null before it. */
             first_entry: components["schemas"]["ScannerAppScanFirstEntry"] | null;
             /** @description Name of the ticket holder (or the buyer); present only when `names_included` is true. */
@@ -39274,7 +39289,7 @@ export interface components {
              * @description Made by the phone before the first send and never changed; with the device it is the key of the record.
              */
             scan_id: string;
-            /** @description `entry`, `exit`, `check` (no mark), `manual`, `undo` or `override`. */
+            /** @description `entry`, `exit`, `check` (no mark), `manual`, `undo` (legacy, always refused for new records) or `override`. */
             kind: string;
             /** @description The dates the screen scans now; a ticket is looked up only among them and inside the dates of the device. */
             session_ids: string[];
@@ -39402,7 +39417,7 @@ export interface components {
             /**
              * @description Null when admitted. Otherwise one of `not_found`, `already_used`,
              *     `refunded`, `cancelled`, `wrong_gate`, `doors_not_open`, `sample`,
-             *     `exit_disabled`, `not_inside`, `undo_too_late`, `undo_not_yours`,
+             *     `not_admission_ticket`, `refund_pending`, `exit_disabled`, `not_inside`, `undo_too_late`, `undo_not_yours`,
              *     `nothing_to_undo`, `override_not_allowed`, `pass_closed`.
              */
             reason: string | null;
@@ -39416,6 +39431,11 @@ export interface components {
             time_suspect: boolean;
             /** @description The ticket card; null when no ticket was found. */
             ticket: components["schemas"]["ScannerAppScanTicket"] | null;
+            /**
+             * Format: date-time
+             * @description UTC time of the completed refund, omitted if unknown or not refunded.
+             */
+            refunded_at?: string;
             /** @description For `already_used`, the first pass; otherwise null. */
             first_entry: components["schemas"]["ScannerAppScanFirstEntry"] | null;
             /** @description For `wrong_gate`, the names of the other passes that take the category; otherwise null. */
@@ -39627,6 +39647,11 @@ export interface components {
              *     are refused. An empty section key is allowed when unique.
              */
             sector_keys?: string[];
+        };
+        /** @description Event-wide scanner privacy. Disabled until explicitly enabled by the organizer. */
+        ScannerEventPrivacy: {
+            /** @description Hide visitor names and private notes on all scanner devices and hide visitor names in VIP arrival alerts. */
+            enabled: boolean;
         };
         /** @description Body of `POST .../scanner/passes`. */
         ScannerPassCreateRequest: {
@@ -80054,6 +80079,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The legacy callback is disabled. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /**
              * @description `scans` array exceeds the 500-entry per-batch cap
              *     (`scanner.batch_too_large`). Scanners backfilling a
@@ -81360,6 +81394,168 @@ export interface operations {
             };
         };
     };
+    readScannerEventPrivacy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifier of the org. */
+                org_id: string;
+                /** @description Identifier of the event. */
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current privacy setting for this event. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerEventPrivacy"];
+                };
+            };
+            /** @description Invalid identifier or body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Insufficient permissions. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Event not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Storage error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    setScannerEventPrivacy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifier of the org. */
+                org_id: string;
+                /** @description Identifier of the event. */
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScannerEventPrivacy"];
+            };
+        };
+        responses: {
+            /** @description Current privacy setting for this event. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerEventPrivacy"];
+                };
+            };
+            /** @description Invalid identifier or body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Insufficient permissions. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Event not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Storage error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     listScannerPasses: {
         parameters: {
             query?: {
@@ -81866,6 +82062,26 @@ export interface operations {
         };
     };
     getScannerPairPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The HTML page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+        };
+    };
+    getScannerPairPageTrailingSlash: {
         parameters: {
             query?: never;
             header?: never;

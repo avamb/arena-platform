@@ -31,11 +31,6 @@ const (
 	// of its pass window: a phone cannot have read a code before any of
 	// them, so an earlier time is a wrong clock.
 	FactMaxAge = 48 * time.Hour
-	// PassUndoWindow: a pass device may undo its own entry for this long
-	// after it, counted to the arrival of the undo at the server (a queued
-	// undo cannot stretch the term by its phone time); an organizer device
-	// has no limit.
-	PassUndoWindow = 15 * time.Minute
 	// PassClosedTolerance: a device of a closed pass uploads the facts it
 	// took while the pass was open; a fact read later than the close plus
 	// this is refused pass_closed like a question and changes nothing.
@@ -84,6 +79,7 @@ const (
 	ScanReasonNotFound           = "not_found"
 	ScanReasonAlreadyUsed        = "already_used"
 	ScanReasonRefunded           = "refunded"
+	ScanReasonNonAdmitting       = "not_admission_ticket"
 	ScanReasonCancelled          = "cancelled"
 	ScanReasonWrongGate          = "wrong_gate"
 	ScanReasonDoorsNotOpen       = "doors_not_open"
@@ -226,8 +222,10 @@ func legacySystemIDs(cands []string) []int64 {
 
 // TicketFacts are the facts of a found ticket the rules read.
 type TicketFacts struct {
-	Status   string // tickets.status
-	Refunded bool   // tickets.refund_id is set
+	RefundPending bool
+	NonAdmitting  bool
+	Status        string // tickets.status
+	Refunded      bool   // tickets.refund_id is set
 	// CodeRevoked: the code that was read was taken back (a replaced or
 	// cancelled ticket's barcode or credential).
 	CodeRevoked bool
@@ -273,7 +271,7 @@ func GateReason(g GateFacts, at time.Time) (reason string, opensAt *time.Time) {
 	if g.IsPass && !g.PassAllTiers && !g.TierInPass {
 		return ScanReasonWrongGate, nil
 	}
-	if g.IsPass && g.PassValidFrom != nil && at.Before(*g.PassValidFrom) {
+	if g.IsPass && g.PassValidFrom != nil && at.Before(*g.PassValidFrom) && (g.DoorsOpenAt == nil || g.PassValidFrom.After(*g.DoorsOpenAt)) {
 		v := *g.PassValidFrom
 		return ScanReasonDoorsNotOpen, &v
 	}

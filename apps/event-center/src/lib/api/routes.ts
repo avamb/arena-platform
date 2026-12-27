@@ -223,6 +223,8 @@ export const API = {
   posterFacts: { method: "POST", path: "/v1/organizations/{org_id}/media/{media_id}/poster-facts" },
   // Spec 59: reads the organizer's OWN event page on the server (egress-guarded) into hints.
   eventPageFacts: { method: "POST", path: "/v1/organizations/{org_id}/event-page-facts" },
+  scannerPrivacy: { method: "GET", path: "/v1/organizations/{org_id}/scanner/events/{event_id}/privacy" },
+  scannerPrivacySave: { method: "PUT", path: "/v1/organizations/{org_id}/scanner/events/{event_id}/privacy" },
   eventUpdate: { method: "PATCH", path: "/v1/organizations/{org_id}/events/{id}" },
   // RT-11 (spec 44): the editor's "Format" button (a model adds the marks, the code keeps the words) and
   // the test letter of the organizer's own text. The text itself is saved with eventUpdate.

@@ -67,6 +67,7 @@ func TestValidateScan(t *testing.T) {
 			s.Code = "X"
 			s.Offline = &OfflineDecision{Verdict: OfflineNeedsDecision, Reason: "not_in_copy"}
 		}), device: KindPass, valid: true},
+		{name: "legacy exit does not invalidate a batch", in: with(ok(ScanExit), func(s *ScanInput) { s.Code = "X"; s.Offline = &OfflineDecision{Verdict: OfflineAdmitted} }), device: KindPass, valid: true},
 		{name: "fact bad verdict", in: with(ok(ScanEntry), func(s *ScanInput) { s.Code = "X"; s.Offline = &OfflineDecision{Verdict: "ok"} }), device: KindPass},
 		{name: "fact reason too long", in: with(ok(ScanEntry), func(s *ScanInput) {
 			s.Code = "X"
@@ -125,44 +126,6 @@ func TestFoldInput(t *testing.T) {
 	}
 }
 
-func TestPickUndoTarget(t *testing.T) {
-	a, b, c, d := foldID(1), foldID(2), foldID(3), foldID(4)
-	recs := []gen.ScannerTicketScanRow{
-		row(a, ScanEntry, 0, true, false),
-		row(b, ScanEntry, 1, true, true), // undone
-		row(c, ScanCheck, 2, false, false),
-		row(d, ScanManual, 3, true, false),
-	}
-	id := func(r *gen.ScannerTicketScanRow) uuid.UUID {
-		if r == nil {
-			return uuid.Nil
-		}
-		return r.ID
-	}
-	cases := []struct {
-		name   string
-		recs   []gen.ScannerTicketScanRow
-		isPass bool
-		named  *uuid.UUID
-		want   uuid.UUID
-	}{
-		{name: "pass, own live entry", recs: recs, isPass: true, named: &a, want: a},
-		{name: "pass, undone entry", recs: recs, isPass: true, named: &b},
-		{name: "pass, not an entry", recs: recs, isPass: true, named: &c},
-		{name: "pass, nothing named", recs: recs, isPass: true},
-		{name: "organizer, latest live entry", recs: recs, want: d},
-		{name: "organizer, latest is undone", recs: recs[:3], want: a},
-		{name: "organizer, nothing", recs: recs[2:3]},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := id(pickUndoTarget(tc.recs, tc.isPass, tc.named)); got != tc.want {
-				t.Fatalf("pickUndoTarget = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestDecide(t *testing.T) {
 	newID := foldID(9)
 	prev, prev2 := foldID(1), foldID(2)
@@ -178,7 +141,6 @@ func TestDecide(t *testing.T) {
 		verdict, reason string
 		marked, counts  bool
 		conflict        bool
-		target          *uuid.UUID
 		inside          bool
 		firstGate       string // non-empty: first_entry expected with this gate
 	}
@@ -208,6 +170,10 @@ func TestDecide(t *testing.T) {
 		{name: "exit mode turned off: the old exit does not let in again", v: verdictInput{kind: ScanEntry, facts: active, gate: open, h: enteredAndOut, at: foldAt(10)},
 			w: want{verdict: VerdictRefused, reason: ScanReasonAlreadyUsed, inside: true, firstGate: "Gate entry"}},
 
+		{name: "online entry waits for refund", v: verdictInput{kind: ScanEntry, facts: TicketFacts{Status: "active", RefundPending: true}, gate: open},
+			w: want{verdict: VerdictRefused, reason: "refund_pending"}},
+		{name: "manual mark waits for refund", v: verdictInput{kind: ScanManual, facts: TicketFacts{Status: "active", RefundPending: true}, gate: open},
+			w: want{verdict: VerdictRefused, reason: "refund_pending"}},
 		// Facts from the queue.
 		{name: "entry fact admitted while the server would refuse the gate", v: verdictInput{kind: ScanEntry, offlineVerdict: OfflineAdmitted, facts: active, gate: wrongGate},
 			w: want{verdict: VerdictRefused, reason: ScanReasonWrongGate, marked: true, counts: true, inside: true}},
@@ -227,6 +193,9 @@ func TestDecide(t *testing.T) {
 			w: want{verdict: VerdictAdmitted}},
 
 		// Exit.
+		{name: "pending check retains first entry", v: verdictInput{kind: ScanCheck, h: entered, facts: TicketFacts{Status: "active", RefundPending: true}}, w: want{verdict: VerdictRefused, reason: "refund_pending", inside: true}},
+		{name: "merchandise refusal retains first entry", v: verdictInput{kind: ScanEntry, h: entered, facts: TicketFacts{Status: "active", NonAdmitting: true}}, w: want{verdict: VerdictRefused, reason: ScanReasonNonAdmitting, inside: true}},
+		{name: "queued exit never clears entry", v: verdictInput{kind: ScanExit, h: entered, exitMode: true, offlineVerdict: OfflineAdmitted, facts: active}, w: want{verdict: VerdictRefused, reason: ScanReasonExitDisabled, inside: true}},
 		{name: "exit without exit mode", v: verdictInput{kind: ScanExit, facts: active, h: entered},
 			w: want{verdict: VerdictRefused, reason: ScanReasonExitDisabled, inside: true}},
 		{name: "exit not inside", v: verdictInput{kind: ScanExit, facts: active, exitMode: true},
@@ -236,27 +205,8 @@ func TestDecide(t *testing.T) {
 		{name: "exit ignores the gate rules", v: verdictInput{kind: ScanExit, facts: active, gate: wrongGate, exitMode: true, h: entered, at: foldAt(5)},
 			w: want{verdict: VerdictAdmitted, marked: true}},
 
-		// Undo.
-		{name: "pass undo of its own entry in time", v: verdictInput{kind: ScanUndo, isPass: true, undoTarget: &prev, h: entered, ruleAt: foldAt(15), receivedAt: foldAt(15)},
-			w: want{verdict: VerdictAdmitted, marked: true, target: &prev}},
-		{name: "pass undo too late", v: verdictInput{kind: ScanUndo, isPass: true, undoTarget: &prev, h: entered, ruleAt: foldAt(16), receivedAt: foldAt(16)},
-			w: want{verdict: VerdictRefused, reason: ScanReasonUndoTooLate, inside: true}},
-		{name: "offline pass undo: the term is counted to the arrival", v: verdictInput{kind: ScanUndo, offlineVerdict: OfflineAdmitted, isPass: true,
-			undoTarget: &prev, h: entered, ruleAt: foldAt(1), receivedAt: foldAt(20)},
-			w: want{verdict: VerdictRefused, reason: ScanReasonUndoTooLate, inside: true}},
-		{name: "offline pass undo arriving in time", v: verdictInput{kind: ScanUndo, offlineVerdict: OfflineAdmitted, isPass: true,
-			undoTarget: &prev, h: entered, ruleAt: foldAt(1), receivedAt: foldAt(14)},
-			w: want{verdict: VerdictAdmitted, marked: true, target: &prev}},
-		{name: "organizer undo has no time limit", v: verdictInput{kind: ScanUndo, h: entered, ruleAt: foldAt(600), receivedAt: foldAt(600)},
-			w: want{verdict: VerdictAdmitted, marked: true, target: &prev}},
-		{name: "offline organizer undo has no time limit either", v: verdictInput{kind: ScanUndo, offlineVerdict: OfflineAdmitted, h: entered,
-			ruleAt: foldAt(1), receivedAt: foldAt(600)},
-			w: want{verdict: VerdictAdmitted, marked: true, target: &prev}},
-		{name: "undo of a legacy entry: nothing to undo", v: verdictInput{kind: ScanUndo, h: legacy},
-			w: want{verdict: VerdictRefused, reason: ScanReasonNothingToUndo, inside: true}},
-		{name: "pass undo of an already undone entry", v: verdictInput{kind: ScanUndo, isPass: true, undoTarget: &prev,
-			h: ticketHistory{recs: []gen.ScannerTicketScanRow{row(prev, ScanEntry, 0, true, true)}}, ruleAt: foldAt(1), receivedAt: foldAt(1)},
-			w: want{verdict: VerdictRefused, reason: ScanReasonNothingToUndo}},
+		{name: "legacy undo cannot erase an entry", v: verdictInput{kind: ScanUndo, h: entered}, w: want{verdict: VerdictRefused, reason: ScanReasonNothingToUndo, inside: true}},
+		{name: "queued undo cannot erase an entry", v: verdictInput{kind: ScanUndo, offlineVerdict: OfflineAdmitted, h: entered, exitMode: true}, w: want{verdict: VerdictRefused, reason: ScanReasonNothingToUndo, inside: true}},
 
 		// Override (the caller only gets here for an allowed admit).
 		{name: "override admit lets in", v: verdictInput{kind: ScanOverride, facts: active, gate: wrongGate},
@@ -273,9 +223,6 @@ func TestDecide(t *testing.T) {
 				t.Fatalf("decide = %s/%q marked=%v counts=%v conflict=%v; want %s/%q marked=%v counts=%v conflict=%v",
 					o.verdict, o.reason, o.marked, o.countsAsEntry, o.conflict, w.verdict, w.reason, w.marked, w.counts, w.conflict)
 			}
-			if (o.target == nil) != (w.target == nil) || (o.target != nil && *o.target != *w.target) {
-				t.Fatalf("target = %v, want %v", o.target, w.target)
-			}
 			if o.state.Inside != w.inside {
 				t.Fatalf("inside after = %v, want %v", o.state.Inside, w.inside)
 			}
@@ -291,10 +238,10 @@ func TestDecide(t *testing.T) {
 
 // An undo takes the entry out of the fold: the ticket is free again and the
 // projection is empty.
-func TestDecide_UndoFreesTheTicket(t *testing.T) {
+func TestDecide_UndoPreservesEntry(t *testing.T) {
 	prev := foldID(1)
 	o := decide(verdictInput{kind: ScanUndo, recID: foldID(9), h: ticketHistory{recs: []gen.ScannerTicketScanRow{row(prev, ScanEntry, 0, true, false)}}})
-	if o.state.Inside || o.state.AppFirstAt != nil || ProjectUsedAt(nil, o.state) != nil {
+	if !o.state.Inside || o.state.AppFirstAt == nil || ProjectUsedAt(nil, o.state) == nil {
 		t.Fatalf("state after undo = %+v", o.state)
 	}
 }

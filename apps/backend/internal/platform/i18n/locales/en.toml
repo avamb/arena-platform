@@ -1742,7 +1742,7 @@ other = "When must ticket sales close? Type the time as HH:MM, for example 21:00
 other = "I do not understand the time. Type it as HH:MM, for example 21:00."
 
 ["bot.wz.ask_doors"]
-other = "When do the doors open? (optional)\nIf you give the time, guests come earlier. There is no queue at ticket scanning, and you can start your event on time. Type the time as HH:MM or select a button."
+other = "When do doors open? The default is one hour before the session. Earlier entries are refused. Choose an option or enter venue time as HH:MM."
 
 ["bot.wz.doors_before_btn"]
 other = "{{.Min}} min before · {{.Time}}"
@@ -1751,7 +1751,7 @@ other = "{{.Min}} min before · {{.Time}}"
 other = "{{.Hours}} h before · {{.Time}}"
 
 ["bot.wz.doors_none_btn"]
-other = "Do not show"
+other = "One hour before (default)"
 
 ["bot.wz.err_doors"]
 other = "The doors must open before the start, 12 hours before it at most. Type the time as HH:MM, for example 19:00."
@@ -1766,13 +1766,28 @@ other = "at the start, {{.Time}}"
 other = "Doors open"
 
 ["bot.wz.ack_doors_none"]
-other = "not shown"
+other = "one hour before by default"
 
 ["bot.ses.sale_times_line"]
 other = "Sales close: {{.SalesEnd}} · Doors: {{.Doors}}"
 
 ["bot.ses.sales_end_btn"]
 other = "⏱ Sales end"
+
+["bot.ses.move_scanner"]
+other = "Active scanner passes follow the new date. Closed passes must be reissued."
+
+["bot.ses.enable_exit"]
+other = "Enable exit and re-entry"
+
+["bot.ses.disable_exit"]
+other = "Disable exit and re-entry"
+
+["bot.ses.exit_on"]
+other = "Exit enabled. Reopen the session on the scanner and select Exit. Exits require a connection. After a confirmed exit the ticket allows re-entry."
+
+["bot.ses.exit_off"]
+other = "Exit disabled. Each ticket admits once."
 
 ["bot.ses.doors_btn"]
 other = "🚪 Doors open"
@@ -1784,10 +1799,10 @@ other = "Ticket sales for this session close at: <b>{{.Now}}</b>. The session st
 other = "At the start · {{.Time}}"
 
 ["bot.ses.doors_q"]
-other = "Doors open: <b>{{.Now}}</b>. The session starts at {{.Start}}.\n\nIf you give a time, guests come earlier: there is no queue at the ticket scan, and you can start on time. Select a button or type the time as HH:MM."
+other = "Doors open at <b>{{.Now}}</b>. The session starts at {{.Start}}. Earlier entries are refused. Choose an option or enter venue time as HH:MM. Refresh the scanners after changing this time."
 
 ["bot.ses.doors_clear_btn"]
-other = "Do not show a doors time"
+other = "One hour before (default)"
 
 ["bot.ses.no_zone"]
 other = "I could not read the time zone of the venue. Without it I cannot set a time for this date. We did not change anything. Press «Refresh»."
@@ -8449,6 +8464,30 @@ other = "There are no passes yet. Press “New pass”."
 ["bot.scan.list_more"]
 other = "{{.Count}} more older passes are not shown."
 
+["bot.scan.privacy_title"]
+other = "Visitor privacy"
+
+["bot.scan.privacy_on"]
+other = "Names and notes are hidden for all sessions."
+
+["bot.scan.privacy_off"]
+other = "Pass permissions control access to names."
+
+["bot.scan.privacy_hide"]
+other = "Hide visitor data"
+
+["bot.scan.privacy_show"]
+other = "Use pass permissions"
+
+["bot.scan.privacy_confirm"]
+other = "Allow names and notes on scanners for all sessions of this event?"
+
+["bot.scan.privacy_error"]
+other = "Could not verify the setting. Try again."
+
+["bot.scan.privacy_retry"]
+other = "Retry"
+
 ["bot.scan.new_btn"]
 other = "➕ New pass"
 
@@ -8533,6 +8572,18 @@ other = "<b>{{.Label}}</b>\n\nLink for the controller:\n<code>{{.URL}}</code>\n\
 ["bot.scan.link_done"]
 other = "The new link is ready. The old link no longer works."
 
+["bot.scan.confirm_off"]
+other = "Turn off the pass? All linked phones will lose access to new entries."
+
+["bot.scan.confirm_remove"]
+other = "Remove this phone? Unsynced entries may be lost. Sync the phone first."
+
+["bot.scan.confirm_no"]
+other = "Back"
+
+["bot.scan.confirm_yes"]
+other = "Confirm"
+
 ["bot.scan.off_done"]
 other = "The pass is turned off. The phones can still send their scans for 24 hours. To turn it on again, press “New link”."
 
@@ -8561,7 +8612,7 @@ other = "Phone"
 other = "Remove: {{.Name}}"
 
 ["bot.scan.dev_removed"]
-other = "The phone is removed. It cannot scan any more."
+other = "Phone removed. The previous pass link is no longer valid. Create a new link to connect more phones."
 
 ["bot.scan.err_revoked"]
 other = "The pass is turned off. Press “New link” to turn it on again."
@@ -8606,7 +8657,7 @@ other = "<b>Your phones in the control app</b>"
 other = "No phone is paired yet."
 
 ["bot.scan.mydev_removed"]
-other = "The phone is removed. It cannot scan any more."
+other = "Phone removed. Access ends when it next contacts the server."
 
 ["bot.scan.entry_all"]
 other = "Entrance: all categories"

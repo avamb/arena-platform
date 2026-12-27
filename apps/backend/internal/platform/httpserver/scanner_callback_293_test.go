@@ -89,14 +89,8 @@ func TestS2_HandleScannerScanEvents_ServiceUnavailableWithoutFeedTokenQueries(t 
 	}
 }
 
-func TestS2_HandleScannerScanEvents_UnauthorizedWithoutBearer(t *testing.T) {
+func TestLegacyScannerRouteRetiredEvenWithBearer(t *testing.T) {
 	t.Parallel()
-	// Feature #278 (A-17) flipped mountScannerCallbackRoutes to always mount
-	// the route so it is reachable for the openapi-drift coverage check;
-	// the handler self-gates on s.feedTokenQueries == nil and returns a
-	// 503 dependency.database_unavailable envelope (mirroring the A-15
-	// delivery-resend precedent).  Confirm the route IS mounted and the
-	// handler returns 503 when feedTokenQueries is unset.
 	s := &Server{logger: slog.Default()}
 	r := chi.NewRouter()
 	r.Route("/v1", func(pr chi.Router) {
@@ -107,8 +101,8 @@ func TestS2_HandleScannerScanEvents_UnauthorizedWithoutBearer(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer abc")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
-	if w.Code != http.StatusServiceUnavailable {
-		t.Errorf("expected route to be mounted and return 503 when feedTokenQueries is nil; got status %d", w.Code)
+	if w.Code != http.StatusGone {
+		t.Errorf("expected retired route to return 410, got %d", w.Code)
 	}
 }
 

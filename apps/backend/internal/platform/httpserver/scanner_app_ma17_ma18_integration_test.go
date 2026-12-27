@@ -178,7 +178,9 @@ func (e *ma17Env) conflicts(t *testing.T, token string, session uuid.UUID) ma17C
 func TestScannerAppMA17_VIPEntryNotice(t *testing.T) {
 	e := newMA17Env(t)
 	a, b := e.fixture(t, "A"), e.fixture(t, "B")
-	_, _, gate := e.passDeviceFor(t, a.org, "Gate A", a.session)
+	e.exec(t, `UPDATE sessions SET start_at=now()+interval '20 minutes',end_at=now()+interval '2 hours' WHERE id=$1`, a.session)
+	_, device, gate := e.passDeviceFor(t, a.org, "Gate A", a.session)
+	e.exec(t, `UPDATE scanner_devices SET controller_name='Alex Controller' WHERE id=$1`, device.ID)
 	vip, vipCode := e.ticket(t, a.org, a.session, a.tier, "Dana Guest")
 	plain, plainCode := e.ticket(t, a.org, a.session, a.tier, "Plain Guest")
 	e.exec(t, `UPDATE tickets SET vip = true WHERE id = $1`, vip)
@@ -204,7 +206,7 @@ func TestScannerAppMA17_VIPEntryNotice(t *testing.T) {
 		t.Fatalf("messages to the organization's chat = %d (%v), want 1", len(got), got)
 	}
 	msg := got[0]
-	for _, want := range []string{"VIP", "MA10 Event A", "Dana Guest", "Gate A", "Ticket #"} {
+	for _, want := range []string{"VIP", "MA10 Event A", "Dana Guest", "Gate A", "Alex Controller", "Ticket #"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("message lacks %q:\n%s", want, msg)
 		}

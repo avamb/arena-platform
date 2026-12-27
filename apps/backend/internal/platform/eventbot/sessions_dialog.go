@@ -540,6 +540,13 @@ func (b *Bot) sesShowCard(ctx context.Context, chatID int64, msgID *int, jwt, lo
 			[]Button{b.sesBtn(loc, "bot.ses.move_btn", "mv", nil)},
 			[]Button{b.sesBtn(loc, "bot.ses.sales_end_btn", "se", nil), b.sesBtn(loc, "bot.ses.doors_btn", "dr", nil)},
 		)
+		if it.Raw.SalesMode != "external" {
+			label, action := "bot.ses.enable_exit", "exiton"
+			if it.Raw.ScanExitEnabled != nil && *it.Raw.ScanExitEnabled {
+				label, action = "bot.ses.disable_exit", "exitoff"
+			}
+			rows = append(rows, []Button{b.sesBtn(loc, label, action, nil)})
+		}
 		if row := b.sesSalesStateRow(loc, it); len(row) > 0 {
 			rows = append(rows, row)
 		}
@@ -583,6 +590,9 @@ func (b *Bot) sesShowConfirm(ctx context.Context, chatID int64, msgID *int, loc 
 	switch dlg.Mode {
 	case sesModeMove:
 		head = b.sesT(loc, "bot.ses.confirm_move", map[string]any{"Old": Esc(imp.Old), "New": Esc(imp.New)})
+		if len(imp.Kinds) > 0 {
+			head += "\n" + b.sesT(loc, "bot.ses.move_scanner", nil)
+		}
 	case sesModeCancelAll:
 		head = b.sesT(loc, "bot.ses.confirm_cancel_all", map[string]any{"Name": Esc(dlg.EventName), "N": b.activeCount(dlg)})
 	default:
@@ -921,6 +931,27 @@ func (b *Bot) sessionsCallback(ctx context.Context, chatID int64, msgID int, fro
 		dlg.Mode, dlg.Step, dlg.Impact, dlg.MessageSet = sesModeMove, sesStepDate, nil, false
 		dlg.Cal = &Draft{Version: draftSchemaVersion, Step: stSDate, Sessions: []DraftSession{{Timezone: it.Tz}}}
 		b.sesShow(ctx, chatID, &msgID, id, jwt, from, dlg, "")
+	case data == "exiton" || data == "exitoff":
+		if !b.sesCurOpen(dlg) || dlg.Step != sesStepCard {
+			return
+		}
+		it := &dlg.Items[dlg.Cur]
+		if it.Raw.SalesMode == "external" {
+			return
+		}
+		enabled := data == "exiton"
+		var out openapi.SessionEnvelope
+		err := b.arena.do(ctx, http.MethodPatch, sessionPath(dlg.OrgID, dlg.EventID, it.ID), jwt, map[string]any{"scan_exit_enabled": enabled}, &out)
+		if err != nil {
+			b.sesFail(ctx, chatID, &msgID, id, dlg, err)
+			return
+		}
+		it.Raw.ScanExitEnabled = &enabled
+		note := "bot.ses.exit_off"
+		if enabled {
+			note = "bot.ses.exit_on"
+		}
+		b.sesShow(ctx, chatID, &msgID, id, jwt, from, dlg, b.sesT(loc, note, nil))
 	case data == "se" || data == "dr":
 		if !b.sesCurOpen(dlg) {
 			return

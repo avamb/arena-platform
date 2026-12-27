@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
 )
 
 func TestScanPair_PageLanguagesAndHeaders(t *testing.T) {
@@ -44,6 +46,26 @@ func TestScanPair_PageLanguagesAndHeaders(t *testing.T) {
 	}
 }
 
+func TestScanPair_ExactRoutes(t *testing.T) {
+	s := &Server{router: chi.NewRouter()}
+	s.mountScannerPairRoutes()
+	var body string
+	for _, path := range []string{"/scan/pair", "/scan/pair/", "/scan/pair/other"} {
+		rec := httptest.NewRecorder()
+		s.router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if path == "/scan/pair/other" {
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("unexpected pairing path accepted: %d", rec.Code)
+			}
+			continue
+		}
+		if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rec.Body.String(), "/scan/pair.js") || (body != "" && rec.Body.String() != body) {
+			t.Fatalf("invalid pairing fallback at %s: %d", path, rec.Code)
+		}
+		body = rec.Body.String()
+	}
+}
+
 func TestScanPair_ScriptRoute(t *testing.T) {
 	rec := httptest.NewRecorder()
 	handleScanPairScript(rec, httptest.NewRequest(http.MethodGet, "/scan/pair.js", nil))
@@ -71,7 +93,7 @@ func TestWellKnown_AppleAppSiteAssociation(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := got.Applinks.Details
-	if len(d) != 1 || d[0].AppIDs[0] != "ABCDE12345.com.arenasoldout.macs" || d[0].Components[0]["/"] != "/scan/pair*" {
+	if len(d) != 1 || d[0].AppIDs[0] != "ABCDE12345.com.arenasoldout.macs" || len(d[0].Components) != 2 || d[0].Components[0]["/"] != "/scan/pair" || d[0].Components[1]["/"] != "/scan/pair/" {
 		t.Fatalf("unexpected body %s", rec.Body.String())
 	}
 

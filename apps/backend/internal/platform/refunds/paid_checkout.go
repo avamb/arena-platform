@@ -21,6 +21,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 )
 
 // paidByAnotherSQL is true for a payment (table name or alias) while ANOTHER
@@ -30,6 +32,17 @@ import (
 // checkout_sessions.payment_intent_id is text; empty, or anything that is not
 // a payment of the checkout, names none.
 func paidByAnotherSQL(payment string) string {
+	return otherPaymentSQL(payment, "")
+}
+
+// A provider call with no response yet cannot back another ticket refund.
+// This stricter check applies only at the door and before contacting a provider.
+// Settlement still counts only accepted returns.
+func otherPaymentAtGateSQL(payment string) string {
+	return otherPaymentSQL(payment, " OR (pr.state IN ('provider_pending','manual_review') AND pr.provider_attempts > 0)")
+}
+
+func otherPaymentSQL(payment, uncertain string) string {
 	return `(EXISTS (SELECT 1 FROM checkout_sessions pcs
 		JOIN payment_intents ppi ON ppi.checkout_session_id = pcs.id AND ppi.id::text = btrim(pcs.payment_intent_id)
 		WHERE pcs.id = ` + payment + `.checkout_session_id AND ppi.id <> ` + payment + `.id)
@@ -41,7 +54,7 @@ func paidByAnotherSQL(payment string) string {
 		  AND NOT EXISTS (SELECT 1 FROM refunds pr
 		      WHERE pr.payment_intent_id = ppi.id AND pr.settlement = 'provider' AND pr.shop_order_id IS NULL
 		        AND pr.origin <> '` + OriginReferralCashback + `'
-		        AND (pr.state = 'succeeded' OR (pr.state = 'provider_pending' AND pr.provider_refund_id IS NOT NULL)))))`
+		        AND (pr.state = 'succeeded' OR (pr.state = 'provider_pending' AND pr.provider_refund_id IS NOT NULL)` + uncertain + `))))`
 }
 
 // PaidByAnotherPaymentTx reports whether another payment pays for the tickets
@@ -72,7 +85,7 @@ func CompletingPaymentTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID) (
 // checkout, in id order: the one the checkout names, else every succeeded
 // payment of it. More than one is an old row that does not say which payment
 // bought the tickets. Empty: no money was taken through arena.
-func PaidCheckoutPaymentsTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID) ([]uuid.UUID, error) {
+func PaidCheckoutPaymentsTx(ctx context.Context, tx gen.DBTX, checkoutID uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := tx.Query(ctx, `WITH named AS (
 			SELECT pi.id FROM checkout_sessions cs
 			JOIN payment_intents pi ON pi.checkout_session_id = cs.id AND pi.id::text = btrim(cs.payment_intent_id)
@@ -133,7 +146,7 @@ func (m ReturnedTicketMoney) HoldReason() string {
 // with goods a refund made in the provider's dashboard counts as ticket money
 // only when its amount says so (dashboardAllocation). The caller holds
 // LockPayment.
-func TicketMoneyReturnedTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID) (ReturnedTicketMoney, error) {
+func TicketMoneyReturnedTx(ctx context.Context, tx gen.DBTX, paymentID uuid.UUID) (ReturnedTicketMoney, error) {
 	var out ReturnedTicketMoney
 	pay, err := getPayment(ctx, tx, paymentID)
 	if err != nil {
@@ -191,7 +204,7 @@ func TicketMoneyReturnedTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID) 
 // paid by one of which nothing was returned; when there is none, by the first
 // that lost only a part; when all were returned in full, by nobody
 // (AllReturned, Unallocated of all of them).
-func CheckoutTicketMoneyTx(ctx context.Context, tx pgx.Tx, payments []uuid.UUID) (ReturnedTicketMoney, error) {
+func CheckoutTicketMoneyTx(ctx context.Context, tx gen.DBTX, payments []uuid.UUID) (ReturnedTicketMoney, error) {
 	all := ReturnedTicketMoney{AllReturned: len(payments) > 0}
 	var part *ReturnedTicketMoney
 	for _, id := range payments {

@@ -15,7 +15,7 @@ package scannerapp
 //     again, the conflict flags, the state and the projection into
 //     tickets.used_at. A first entry (used_at empty -> set) writes the
 //     v1.ticket.scanned outbox event and the v1.ticket.admitted audit row in
-//     the same transaction; an undo and an override write their audit row.
+//     the same transaction; an override writes its audit row.
 //  4. A record without a ticket is inserted without a lock.
 
 import (
@@ -32,6 +32,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/humancode"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/outbox"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ticketreissue"
 )
 
@@ -216,7 +217,7 @@ func resolve(ctx context.Context, q *gen.Queries, dc deviceCtx, in ScanInput, re
 
 // resolveCode looks for a read code in the organization: a stored barcode
 // of any authority (in its EAN-13 forms), a static QR payload or human code,
-// the retired platform formula, and last a sample code.
+// the fallback for unassigned tickets, and last a sample code.
 func resolveCode(ctx context.Context, q *gen.Queries, orgID uuid.UUID, code string) (ticketID uuid.UUID, revoked, sample, found bool, err error) {
 	code = strings.TrimSpace(code)
 	cands := CodeCandidates(code)
@@ -386,18 +387,11 @@ type verdictInput struct {
 	recID  uuid.UUID
 	at     time.Time
 	ruleAt time.Time
-	// receivedAt is the server time of the record: the undo term of a pass
-	// is counted to it, also for an undo from the queue.
-	receivedAt time.Time
-	facts      TicketFacts
-	gate       GateFacts
+	facts  TicketFacts
+	gate   GateFacts
 	// exitMode is sessions.scan_exit_enabled of the ticket's date.
 	exitMode bool
-	isPass   bool
-	// undoTarget is the record a pass device names in its undo (resolved to
-	// its own record of this ticket); nil otherwise.
-	undoTarget *uuid.UUID
-	h          ticketHistory
+	h        ticketHistory
 }
 
 // verdictOutput is the verdict of a record and the state after it.
@@ -406,8 +400,6 @@ type verdictOutput struct {
 	reason        string
 	marked        bool
 	countsAsEntry bool
-	// target is the record an admitted undo takes back.
-	target *uuid.UUID
 	// firstEntry is the first entry an already_used answer names.
 	firstEntry *FirstEntry
 	// state is the fold of the ticket with the new record; conflict tells
@@ -432,6 +424,7 @@ func decide(v verdictInput) verdictOutput {
 	var o verdictOutput
 	base := v.h.foldRecords(nil, v.exitMode)
 	before := Fold(base, v.h.legacyAt)
+	o.state = before // Early refusals preserve the complete admission history.
 	// ruleReason is rules 3 to 5 (status, category, window).
 	ruleReason := func() string {
 		if s := StatusReason(v.facts); s != "" {
@@ -459,6 +452,15 @@ func decide(v verdictInput) verdictOutput {
 		admit(true)
 	}
 
+	if v.facts.RefundPending && v.kind != ScanUndo && v.kind != ScanExit && v.offlineVerdict == "" {
+		refuse("refund_pending")
+		return o
+	}
+	// A merchandise code must never become an admission, even on offline replay.
+	if v.facts.NonAdmitting && v.kind != ScanUndo {
+		refuse(ScanReasonNonAdmitting)
+		return o
+	}
 	switch v.kind {
 	case ScanEntry, ScanManual, ScanCheck:
 		if v.offlineVerdict == OfflineAdmitted && v.kind != ScanCheck {
@@ -480,7 +482,7 @@ func decide(v verdictInput) verdictOutput {
 		}
 	case ScanExit:
 		switch s := StatusReason(v.facts); {
-		case !v.exitMode:
+		case !v.exitMode || v.offlineVerdict != "":
 			refuse(ScanReasonExitDisabled)
 		case s != "":
 			refuse(s)
@@ -490,27 +492,14 @@ func decide(v verdictInput) verdictOutput {
 			admit(true)
 		}
 	case ScanUndo:
-		target := pickUndoTarget(v.h.recs, v.isPass, v.undoTarget)
-		switch {
-		case target == nil:
-			refuse(ScanReasonNothingToUndo)
-		case v.isPass && v.receivedAt.Sub(target.EffectiveAt) > PassUndoWindow:
-			refuse(ScanReasonUndoTooLate)
-		default:
-			admit(true)
-			id := target.ID
-			o.target = &id
-		}
+		// Legacy clients can still queue undo. No admission is undoable,
+		// even for organizers. Only an enabled exit can clear presence.
+		refuse(ScanReasonNothingToUndo)
 	case ScanOverride:
 		entryFact()
 	}
 
-	// The fold with the new record, an undone target left out.
-	skip := map[uuid.UUID]bool{}
-	if o.target != nil {
-		skip[*o.target] = true
-	}
-	final := v.h.foldRecords(skip, v.exitMode)
+	final := base
 	exit := v.kind == ScanExit && o.verdict == VerdictAdmitted
 	if o.countsAsEntry || exit {
 		final = append(final, FoldRecord{ID: v.recID, At: v.at, Entry: o.countsAsEntry, Exit: exit})
@@ -575,27 +564,28 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 		return out, fmt.Errorf("scannerapp: read session rules: %w", err)
 	}
 	rec.TicketID, rec.SessionID = &t.ID, &t.SessionID
+	if rules.Cancelled && t.Status == "active" {
+		t.Status = "cancelled"
+	}
 	v := verdictInput{
-		kind: in.Kind, recID: rec.ID, at: rec.EffectiveAt, ruleAt: out.ruleAt, receivedAt: rec.ReceivedAt,
-		facts:    TicketFacts{Status: t.Status, Refunded: t.Refunded, CodeRevoked: r.codeRevoked},
+		kind: in.Kind, recID: rec.ID, at: rec.EffectiveAt, ruleAt: out.ruleAt,
+		facts:    TicketFacts{NonAdmitting: t.NonAdmitting, Status: t.Status, Refunded: t.Refunded, CodeRevoked: r.codeRevoked},
 		gate:     gateFactsOf(dc, rules),
 		exitMode: rules.ScanExitEnabled,
-		isPass:   dc.d.Kind == KindPass,
 		h:        h,
+	}
+	if !rec.Offline && in.Kind != ScanUndo && in.Kind != ScanExit && t.Status == "active" {
+		v.facts.RefundPending, err = refunds.AdmissionPending(ctx, tx, t.ID)
+		if err != nil {
+			return out, fmt.Errorf("scannerapp: read refund state: %w", err)
+		}
 	}
 	if rec.Offline {
 		v.offlineVerdict = in.Offline.Verdict
 	}
-	if r.target != nil && in.Kind == ScanUndo {
-		id := r.target.ID
-		v.undoTarget = &id
-	}
 	o := decide(v)
 	rec.Verdict, rec.Reason, rec.Marked, rec.CountsAsEntry = o.verdict, strPtr(o.reason), o.marked, o.countsAsEntry
 	rec.Conflict = o.conflict
-	if o.target != nil {
-		rec.TargetID = o.target
-	}
 	out.firstEntry = o.firstEntry
 
 	inserted, err := q.InsertScannerScan(ctx, rec)
@@ -605,7 +595,11 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 	if !inserted {
 		return out, errRepeat
 	}
-
+	if in.Kind == ScanUndo || o.reason == "refund_pending" || o.reason == ScanReasonNonAdmitting || (in.Kind == ScanExit && rec.Offline) {
+		// Persist the refusal for retries without rewriting ticket projections.
+		out.rec = rec
+		return out, nil
+	}
 	// The conflict flags of every record of the ticket, the state and the
 	// projection into tickets.used_at.
 	st := o.state
@@ -652,14 +646,7 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 			return out, err
 		}
 	}
-	switch {
-	case in.Kind == ScanUndo && rec.Verdict == VerdictAdmitted:
-		if err := writeAudit(ctx, tx, sinks, dc, AuditActionUndo, rec, map[string]any{
-			"used_at_before": timeOrNil(t.UsedAt), "used_at_after": timeOrNil(used),
-		}); err != nil {
-			return out, err
-		}
-	case in.Kind == ScanOverride:
+	if in.Kind == ScanOverride {
 		if err := writeAudit(ctx, tx, sinks, dc, AuditActionOverride, rec, nil); err != nil {
 			return out, err
 		}
@@ -674,39 +661,6 @@ func lockTargetPass(ctx context.Context, tx pgx.Tx, dc deviceCtx) error {
 	}
 	_, err := tx.Exec(ctx, `SELECT 1 FROM scanner_passes WHERE id=$1 AND org_id=$2 FOR SHARE`, *dc.passID, dc.d.OrgID)
 	return err
-}
-
-// pickUndoTarget is the entry an undo takes back, nil when there is none:
-// for a pass device its own named record (named), when it is a live entry;
-// for an organizer device the LATEST live app entry of the ticket, of any
-// device. recs are in fold order (effective_at, id).
-func pickUndoTarget(recs []gen.ScannerTicketScanRow, isPass bool, named *uuid.UUID) *gen.ScannerTicketScanRow {
-	if isPass {
-		if named == nil {
-			return nil
-		}
-		for i := range recs {
-			x := &recs[i]
-			if x.ID == *named && x.CountsAsEntry && !x.Undone {
-				return x
-			}
-		}
-		return nil
-	}
-	for i := len(recs) - 1; i >= 0; i-- {
-		x := &recs[i]
-		if x.CountsAsEntry && !x.Undone {
-			return x
-		}
-	}
-	return nil
-}
-
-func timeOrNil(t *time.Time) any {
-	if t == nil {
-		return nil
-	}
-	return t.UTC().Format(time.RFC3339Nano)
 }
 
 func credentialCode(rec gen.ScannerScanRow) string {
@@ -739,7 +693,7 @@ func writeFirstEntry(ctx context.Context, tx pgx.Tx, sinks ScanSinks, dc deviceC
 				"device_id":        dc.d.ID.String(),
 				"scan_record_id":   rec.ID.String(),
 				"source":           ScanSource,
-				"scanner_label":    dc.controller,
+				"scanner_label":    dc.notificationController(),
 				"external_scan_id": rec.ScanID.String(),
 				"system_ticket_id": t.SystemTicketID,
 				"first_admission":  true,
