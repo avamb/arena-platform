@@ -191,6 +191,7 @@ func TestFirstSteps_BlockAndButtons(t *testing.T) {
 		}
 		return `{"getting_started":{"complete":false,"steps":[` + strings.Join(parts, ",") + `]}}`
 	}
+	b0 := menuTestBot(t, menuStub{})
 	run := func(_ string, s menuStub, id *Identity) (string, []string) {
 		b := menuTestBot(t, s)
 		gs := b.firstSteps(ctx, id, "jwt")
@@ -211,6 +212,26 @@ func TestFirstSteps_BlockAndButtons(t *testing.T) {
 	}
 	if !sameList(rows[:2], []string{"mn:pay", "ql:menu"}) || len(rows) != 11 {
 		t.Errorf("partly: rows %v", rows)
+	}
+
+	// Started working (event done, payments done or not listed): no block, at
+	// most the organization data reminder (owner, 2026-12-27).
+	reminder := b0.texts.T("en", "bot.mn.org_data_reminder", nil)
+	text, rows = run("started, no org data", menuStub{steps: steps(false, true, true, false)}, owner)
+	if text != "\n\n"+reminder || rows[0] != "og:h" || rows[1] != "wz:new" || len(rows) != 10 {
+		t.Errorf("started, no org data: text %q rows %v", text, rows)
+	}
+	text, rows = run("started, no sales link", menuStub{steps: steps(true, true, true, false)}, owner)
+	if text != "" || len(rows) != 9 || rows[0] != "wz:new" {
+		t.Errorf("started, no sales link: text %q rows %v", text, rows)
+	}
+	text, rows = run("event, no payments", menuStub{steps: steps(true, false, true, true)}, owner)
+	if !strings.Contains(text, "3 of 4 done") || rows[0] != "mn:pay" {
+		t.Errorf("event, no payments: text %q rows %v", text, rows)
+	}
+	text, rows = run("manager with an event", menuStub{steps: `{"getting_started":{"complete":false,"steps":[{"key":"event","done":true},{"key":"sales_link","done":false}]}}`}, menuIdentity("organizer", false, 1))
+	if text != "" || rows[0] != "wz:new" {
+		t.Errorf("manager with an event: text %q rows %v", text, rows)
 	}
 
 	complete := `{"getting_started":{"complete":true,"steps":[{"key":"org_data","done":true}]}}`

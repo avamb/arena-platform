@@ -4470,6 +4470,8 @@ export const en = {
   "firstSteps.payments": "Connect payments",
   "firstSteps.event": "Add the first event",
   "firstSteps.salesLink": "Get a sales link",
+  "firstSteps.reminder.missing": "Fill in the organization data. Missing: {fields}.",
+  "firstSteps.reminder.general": "Fill in the organization data so that buyers can see who sells the tickets.",
   "entrance.title": "Entrance to the event",
   "entrance.intro": "Use this page on the day of the event. It shows how to check tickets and where to find the guest list.",
   "entrance.scanner.title": "Ticket scanner",

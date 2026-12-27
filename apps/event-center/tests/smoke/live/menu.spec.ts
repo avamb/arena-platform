@@ -9,7 +9,9 @@
  *  - the Menu sheet shows headed groups in the order of the bot's menu, with
  *    exactly the items the server's permissions allow, and EVERY item opens its
  *    screen (nothing the old menu reached was lost);
- *  - the "First steps" card shows what GET .../getting-started says: only the
+ *  - the "First steps" card (gone once there is an event and payments, then
+ *    at most the organization data reminder) shows what GET
+ *    .../getting-started says: only the
  *    steps this person may do, a done step as plain text, an open one as a link
  *    that opens the right screen; no card when everything is done or nothing is
  *    listed;
@@ -334,9 +336,22 @@ test.describe("the sectioned menu on the three roles (live)", () => {
       await signInAs(page, person(env, role));
       await expect(page).toHaveURL(new RegExp(`/o/${env.org_id}/events`));
       const card = page.getByTestId("first-steps");
-      if (gs.steps.length === 0 || gs.complete) {
+      // An organization with an event and payments (or without a payments step)
+      // has started working: no card, at most the organization data reminder.
+      const step = (key: Step["key"]) => gs.steps.find((s) => s.key === key);
+      const started = step("event")?.done === true && step("payments")?.done !== false;
+      if (gs.steps.length === 0 || gs.complete || started) {
         await expect(page.getByTestId("event-list")).toBeVisible();
         await expect(card).toHaveCount(0);
+        const reminder = page.getByTestId("org-data-reminder");
+        if (!gs.complete && started && step("org_data")?.done === false) {
+          await expect(reminder).toBeVisible();
+          await noOverflow(page, "the organization data reminder");
+          await reminder.locator("a").click();
+          await expect(page).toHaveURL(/\/org-data$/);
+        } else {
+          await expect(reminder).toHaveCount(0);
+        }
         return;
       }
       await expect(card).toBeVisible();

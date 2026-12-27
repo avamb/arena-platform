@@ -7454,6 +7454,9 @@ other = "<b>Pagos de los compradores</b>\nNo puedo leer el estado de los pagos a
 ["bot.mn.steps_title"]
 other = "<b>Primeros pasos</b>: {{.Done}} de {{.Total}} hechos"
 
+["bot.mn.org_data_reminder"]
+other = "⚠️ Completa los datos de la organización para que los compradores vean quién vende las entradas."
+
 ["bot.mn.step_org_data"]
 other = "Datos de la organización"
 

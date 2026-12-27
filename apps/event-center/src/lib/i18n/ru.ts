@@ -4470,6 +4470,8 @@ export const ru: Record<MessageKey, string> = {
   "firstSteps.payments": "Подключить приём оплаты",
   "firstSteps.event": "Создать первое мероприятие",
   "firstSteps.salesLink": "Получить ссылку продаж",
+  "firstSteps.reminder.missing": "Заполните данные организации: {fields}.",
+  "firstSteps.reminder.general": "Заполните данные организации, чтобы покупатели видели, кто продаёт билеты.",
   "entrance.title": "Вход на мероприятие",
   "entrance.intro": "Эта страница нужна в день мероприятия. Здесь написано, как проверять билеты и где найти список гостей.",
   "entrance.scanner.title": "Сканер билетов",

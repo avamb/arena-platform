@@ -41,8 +41,9 @@ func (b *Bot) mnHomeRow(loc string) []button {
 // ─── first steps ──────────────────────────────────────────────────────────────
 
 // firstSteps reads the person's first steps. It answers nil when there is
-// nothing to show: the platform operator, a failed call, a complete list or a
-// list without a step the bot knows. A failure never changes the menu.
+// nothing to show: the platform operator, a failed call, a complete list, a
+// list without a step the bot knows, or an organization that started working
+// and filled in its data. A failure never changes the menu.
 func (b *Bot) firstSteps(ctx context.Context, id *Identity, jwt string) *GettingStarted {
 	if b.arena == nil || id == nil || id.Current == nil || id.Superadmin || jwt == "" {
 		return nil
@@ -61,17 +62,49 @@ func (b *Bot) firstSteps(ctx context.Context, id *Identity, jwt string) *Getting
 			known = append(known, s)
 		}
 	}
-	if len(known) == 0 {
+	if len(known) == 0 || (startedWorking(known) && !orgDataOpen(known)) {
 		return nil
 	}
 	gs.Steps = known
 	return &gs
 }
 
-// firstStepsText is the block under the menu title.
+// startedWorking says the organization added an event and connected payments
+// (or the person has no payments step, like a manager). Such an organization
+// sees no "First steps" block any more, an open sales link does not bring it
+// back, and only missing organization data is still worth a short reminder
+// (owner, 2026-12-27).
+func startedWorking(steps []GettingStartedStep) bool {
+	event, unpaid := false, false
+	for _, s := range steps {
+		switch s.Key {
+		case "event":
+			event = s.Done
+		case "payments":
+			unpaid = !s.Done
+		}
+	}
+	return event && !unpaid
+}
+
+// orgDataOpen says the list has the organization data step and it is not done.
+func orgDataOpen(steps []GettingStartedStep) bool {
+	for _, s := range steps {
+		if s.Key == "org_data" {
+			return !s.Done
+		}
+	}
+	return false
+}
+
+// firstStepsText is the block under the menu title: the list of steps, or one
+// reminder line for an organization that started working.
 func (b *Bot) firstStepsText(loc string, gs *GettingStarted) string {
 	if gs == nil {
 		return ""
+	}
+	if startedWorking(gs.Steps) {
+		return "\n\n" + b.texts.T(loc, "bot.mn.org_data_reminder", nil)
 	}
 	done := 0
 	var lines strings.Builder
@@ -86,10 +119,14 @@ func (b *Bot) firstStepsText(loc string, gs *GettingStarted) string {
 	return "\n\n" + b.texts.T(loc, "bot.mn.steps_title", map[string]any{"Done": done, "Total": len(gs.Steps)}) + lines.String()
 }
 
-// firstStepRows is one button per undone step.
+// firstStepRows is one button per undone step; under the reminder only the
+// organization data button.
 func (b *Bot) firstStepRows(loc string, gs *GettingStarted) [][]button {
 	if gs == nil {
 		return nil
+	}
+	if startedWorking(gs.Steps) {
+		return [][]button{b.mnBtn(loc, "bot.mn.step_org_data_btn", stepButtonData["org_data"])}
 	}
 	var rows [][]button
 	for _, s := range gs.Steps {

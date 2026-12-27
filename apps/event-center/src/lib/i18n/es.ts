@@ -4470,6 +4470,8 @@ export const es: Record<MessageKey, string> = {
   "firstSteps.payments": "Conecta el cobro de pagos",
   "firstSteps.event": "Crea el primer evento",
   "firstSteps.salesLink": "Obtén un enlace de venta",
+  "firstSteps.reminder.missing": "Completa los datos de la organización. Falta: {fields}.",
+  "firstSteps.reminder.general": "Completa los datos de la organización para que los compradores vean quién vende las entradas.",
   "entrance.title": "Entrada al evento",
   "entrance.intro": "Usa esta página el día del evento. Explica cómo comprobar las entradas y dónde está la lista de invitados.",
   "entrance.scanner.title": "Escáner de entradas",
