@@ -116,7 +116,7 @@ type Pass struct {
 	ID         uuid.UUID
 	OrgID      uuid.UUID
 	Label      string
-	Kind       string // PassKindStandard | PassKindDemo
+	Kind       string // PassKindStandard | PassKindDemo | PassKindStanding
 	ValidFrom  *time.Time
 	ValidUntil *time.Time
 	MaxDevices int
@@ -131,13 +131,17 @@ type Pass struct {
 	ClosedAt    *time.Time
 	UploadUntil *time.Time
 	// Sessions are the live dates of the pass in the organization (see
-	// MePassSession); never nil.
+	// MePassSession); never nil. Always empty for a standing pass: it checks
+	// every date of the organization.
 	Sessions []MePassSession
 	// Devices are the live devices of the pass, oldest first; never nil.
 	Devices []PassDevice
 	// ShowGuestNames: the devices of the pass see the name on the ticket
 	// card (migration 0231).
 	ShowGuestNames bool
+	// ControllerName is the name of the controller given by the organizer;
+	// nil: each device has the name typed at pairing.
+	ControllerName *string
 }
 
 // PassDevice is a live device of a pass.
@@ -152,7 +156,8 @@ type PassDevice struct {
 
 // ListPasses lists up to PassListLimit passes of orgID, newest first,
 // revoked ones included, each with its dates and live devices. A non-nil
-// eventID keeps only the passes with a live date of that event. The state
+// eventID keeps only the passes with a live date of that event (the standing
+// passes too, when the event has a date they check). The state
 // of each pass is the one at now.
 func ListPasses(ctx context.Context, db gen.DBTX, orgID uuid.UUID, eventID *uuid.UUID, now time.Time) ([]Pass, error) {
 	rows, err := gen.New(db).ListScannerPassesOfOrg(ctx, orgID, eventID, PassListLimit)
@@ -199,6 +204,7 @@ func fillPasses(ctx context.Context, db gen.DBTX, orgID uuid.UUID, rows []gen.Sc
 			Sessions: []MePassSession{}, Devices: []PassDevice{},
 
 			ShowGuestNames: r.ShowGuestNames,
+			ControllerName: r.ControllerName,
 		})
 		if c, closed := ClosureOf(r.Kind, r.ValidUntil, r.RevokedAt, now); closed {
 			closedAt, upload := c.ClosedAt, c.UploadUntil
@@ -245,9 +251,17 @@ type UpdatePassParams struct {
 	Label      *string
 	ValidFrom  *time.Time
 	ValidUntil *time.Time
-	MaxDevices *int
+	// ClearValidUntil removes the end of a standing pass (ErrInvalidWindow
+	// for another kind); ValidUntil is not read then.
+	ClearValidUntil bool
+	MaxDevices      *int
+	// ControllerName, when non-nil, renames the controller: 1 to MaxLabelLen
+	// characters. The live devices of the pass get the name too, and so does
+	// a label that was the old name of the controller, unless Label is set.
+	ControllerName *string
 	// Sessions, when non-nil, replaces the dates of the pass as a whole; it
-	// must name at least one date.
+	// must name at least one date. Not allowed for a standing pass
+	// (ErrStandingScope).
 	Sessions *[]CreatePassSession
 	// ShowGuestNames, when non-nil, turns the guest names of the pass's
 	// ticket cards on or off (migration 0231).
@@ -265,9 +279,9 @@ type UpdatePassParams struct {
 // counted against max_devices; any other change revokes nothing. The caller
 // writes a v1.scanner_app.device_revoke audit event for each returned
 // device. Refused: ErrPassNotFound (not of the organization), ErrInvalidPass
-// (blank or long label, max_devices outside 1..MaxPassDevices, an empty date
+// (blank or long label or controller name, max_devices outside 1..MaxPassDevices, an empty date
 // list), ErrInvalidWindow (valid_until not after valid_from, or any window
-// on a demo pass), ErrMaxDevicesBelowAccepted, ErrForeignSession and
+// on a demo pass), ErrStandingScope, ErrMaxDevicesBelowAccepted, ErrForeignSession and
 // ErrForeignTier. Nothing is written on a refusal.
 func UpdatePass(ctx context.Context, db TxDB, p UpdatePassParams) (revoked []uuid.UUID, err error) {
 	var label *string
@@ -277,6 +291,14 @@ func UpdatePass(ctx context.Context, db TxDB, p UpdatePassParams) (revoked []uui
 			return nil, ErrInvalidPass
 		}
 		label = &l
+	}
+	var controller *string
+	if p.ControllerName != nil {
+		c := strings.TrimSpace(*p.ControllerName)
+		if c == "" || len([]rune(c)) > MaxLabelLen {
+			return nil, ErrInvalidPass
+		}
+		controller = &c
 	}
 	if p.MaxDevices != nil && (*p.MaxDevices < 1 || *p.MaxDevices > MaxPassDevices) {
 		return nil, ErrInvalidPass
@@ -303,12 +325,22 @@ func UpdatePass(ctx context.Context, db TxDB, p UpdatePassParams) (revoked []uui
 			return fmt.Errorf("scannerapp: lock pass: %w", err)
 		}
 		newLabel := row.Label
+		newController := row.ControllerName
+		if controller != nil {
+			newController = controller
+			if row.ControllerName != nil && row.Label == *row.ControllerName {
+				newLabel = *controller
+			}
+		}
 		if label != nil {
 			newLabel = *label
 		}
+		if ps != nil && row.Kind == PassKindStanding {
+			return ErrStandingScope
+		}
 		from, until := row.ValidFrom, row.ValidUntil
-		if p.ValidFrom != nil || p.ValidUntil != nil {
-			if row.Kind == PassKindDemo {
+		if p.ValidFrom != nil || p.ValidUntil != nil || p.ClearValidUntil {
+			if row.Kind == PassKindDemo || (p.ClearValidUntil && row.Kind != PassKindStanding) {
 				return ErrInvalidWindow
 			}
 			if p.ValidFrom != nil {
@@ -317,7 +349,10 @@ func UpdatePass(ctx context.Context, db TxDB, p UpdatePassParams) (revoked []uui
 			if p.ValidUntil != nil {
 				until = p.ValidUntil
 			}
-			if from == nil || until == nil || !until.After(*from) {
+			if p.ClearValidUntil {
+				until = nil
+			}
+			if from == nil || (until == nil && row.Kind != PassKindStanding) || (until != nil && !until.After(*from)) {
 				return ErrInvalidWindow
 			}
 		}
@@ -349,8 +384,13 @@ func UpdatePass(ctx context.Context, db TxDB, p UpdatePassParams) (revoked []uui
 				return err
 			}
 		}
-		if err := q.UpdateScannerPassRow(ctx, row.ID, newLabel, from, until, maxDevices); err != nil {
+		if err := q.UpdateScannerPassRow(ctx, row.ID, newLabel, from, until, maxDevices, newController); err != nil {
 			return fmt.Errorf("scannerapp: update pass: %w", err)
+		}
+		if controller != nil {
+			if err := q.RenameScannerDevicesOfPass(ctx, row.ID, *controller); err != nil {
+				return fmt.Errorf("scannerapp: rename devices: %w", err)
+			}
 		}
 		if p.ShowGuestNames != nil {
 			if err := SetPassShowGuestNames(ctx, tx, p.OrgID, row.ID, *p.ShowGuestNames); err != nil {

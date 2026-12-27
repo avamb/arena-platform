@@ -195,6 +195,8 @@ func (s *Server) mountScannerAppRoutes(r chi.Router) {
 		pr.Patch(base+"/passes/{pass_id}", s.orgGated(h.HandlePatchPass))
 		pr.Delete(base+"/passes/{pass_id}", s.orgGated(h.HandleRevokePass))
 		pr.Post(base+"/passes/{pass_id}/link", s.orgGated(h.HandleLinkPass))
+		pr.Post(base+"/passes/{pass_id}/send-email", s.orgGated(h.HandleSendPassEmail))
+		pr.Get("/organizations/{org_id}/scanner-overview", s.orgGated(h.HandleScannerOverview))
 	})
 }
 

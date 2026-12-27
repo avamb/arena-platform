@@ -44,7 +44,8 @@ WHERE  s.deleted_at IS NULL
   AND  s.sales_mode <> 'external'
   AND  (($2::uuid IS NULL AND s.end_at >= $3)
         OR ($2::uuid IS NOT NULL AND EXISTS (
-            SELECT 1 FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id)))
+            SELECT 1 FROM scanner_pass_scope ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id
+              AND (NOT ps.standing OR s.end_at >= $3))))
 ORDER  BY abs(extract(epoch FROM (s.start_at - $4::timestamptz))), s.id
 LIMIT  $5;
 

@@ -9208,7 +9208,9 @@ export interface paths {
          *     created only by a platform superadmin (`403
          *     scanner_pass.demo_forbidden`). Without `valid_from` and `valid_until`
          *     the window is from 4 hours before the earliest doors opening (or
-         *     start) of the dates until 6 hours after the latest start. The answer
+         *     start) of the dates until 6 hours after the latest start. A
+         *     `standing` pass (spec 75) takes no dates: it checks every event of
+         *     the organization, the ones created later included. The answer
          *     carries the pass and its pairing link. Audited as
          *     `v1.scanner_pass.create`.
          */
@@ -9281,11 +9283,62 @@ export interface paths {
          *     again: its phones still inside the 24 hours of "upload only" work in
          *     full again, the phones past it are revoked (`pass_ended`) in the same
          *     transaction, each audited as `v1.scanner_app.device_revoke`. A
-         *     standard pass whose window is over is refused (`422
-         *     scanner_pass.window_ended`): move `valid_until` first. No body.
-         *     Requires `scanner_pass.manage`. Audited as `v1.scanner_pass.link`.
+         *     pass whose window is over is refused (`422
+         *     scanner_pass.window_ended`): move `valid_until` first. The body is
+         *     optional; `replace_device` makes a link for a new phone of the same
+         *     controller: the phones on the pass are revoked (`device_replaced`)
+         *     in the transaction that pairs the new one. Requires `scanner_pass.manage`. Audited as `v1.scanner_pass.link`.
          */
         post: operations["createScannerPassLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/scanner/passes/{pass_id}/send-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mail the pairing link of a controller pass
+         * @description Spec 75 section 4. Queues a letter with the pairing link: who
+         *     invites, which events, how to connect the phone and until when the
+         *     access works. `code` must be the current code of exactly this pass.
+         *     At most 20 letters an hour for the organization and 5 an hour to one
+         *     address. The address and the code are not logged. Requires
+         *     `scanner_pass.manage`. Audited as `v1.scanner_pass.send_email`
+         *     without the address.
+         */
+        post: operations["sendScannerPassEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/scanner-overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Next dates with their door controllers
+         * @description Spec 75 section 4. The dates from 6 hours ago on, at most 50, by
+         *     start, each with its open controller passes and the number of phones
+         *     ready to check tickets; the standing passes are listed once.
+         *     Requires `scanner_pass.manage`.
+         */
+        get: operations["getScannerOverview"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -38888,21 +38941,22 @@ export interface components {
             /** @description Name of the pass given by the organizer. */
             label: string;
             /**
-             * @description Kind of the pass: `standard` (works inside its time window) or
-             *     `demo` (no time window, for a review of the app).
+             * @description Kind of the pass: `standard` (works inside its time window),
+             *     `standing` (every date of the organization, with or without an
+             *     end) or `demo` (no time window, for a review of the app).
              */
             kind: string;
             /**
              * Format: date-time
-             * @description Start of the time window of a standard pass, in UTC. Null for a
-             *     demo pass.
+             * @description Start of the time window of a standard or standing pass, in UTC.
+             *     Null for a demo pass.
              */
             valid_from: string | null;
             /**
              * Format: date-time
-             * @description End of the time window of a standard pass, in UTC; at this time
-             *     the pass closes and the device goes to "upload only". JSON
-             *     `null` for a demo pass.
+             * @description End of the time window of the pass, in UTC; at this time the pass
+             *     closes and the device goes to "upload only". JSON `null` for a
+             *     demo pass and for a standing pass without an end.
              */
             valid_until: string | null;
             /**
@@ -38926,7 +38980,10 @@ export interface components {
              *     it the device is revoked (`401`). Null while the pass is active.
              */
             upload_until: string | null;
-            /** @description The dates that the pass may check, in date order. */
+            /**
+             * @description The dates that the pass may check, in date order. For a standing
+             *     pass: the dates of `GET /v1/scanner-app/sessions`, at most 200.
+             */
             sessions: components["schemas"]["ScannerAppPassSession"][];
             /** @description True when the ticket cards of a scan answer carry the guest name. */
             show_guest_names: boolean;
@@ -39653,30 +39710,46 @@ export interface components {
             /** @description Hide visitor names and private notes on all scanner devices and hide visitor names in VIP arrival alerts. */
             enabled: boolean;
         };
-        /** @description Body of `POST .../scanner/passes`. */
+        /**
+         * @description Body of `POST .../scanner/passes`. `label` may be left out when
+         *     `controller_name` is sent. `sessions` is required for every kind
+         *     except `standing`, which takes none.
+         */
         ScannerPassCreateRequest: {
-            /** @description Name of the pass, for example "Main door". */
-            label: string;
             /**
-             * @description Kind of the pass. `standard` (default) works inside its time window. `demo` has no
-             *     window and may be created only by a platform superadmin.
+             * @description Name of the pass, for example "Main door". Without it the pass is
+             *     named by `controller_name`.
+             */
+            label?: string;
+            /**
+             * @description Name of the controller. Every phone of the pass gets this name,
+             *     whatever the app sends at pairing, and the scan history shows it.
+             */
+            controller_name?: string;
+            /**
+             * @description Kind of the pass. `standard` (default) works inside its time window. `standing` checks
+             *     every event of the organization, the ones created later included, until `valid_until`
+             *     or, without it, until it is turned off. `demo` has no window and may be created only by
+             *     a platform superadmin.
              */
             kind?: string;
-            /** @description The dates the pass may check. */
-            sessions: components["schemas"]["ScannerPassSessionInput"][];
-            /** @description How many phones may use the pass at the same time. Default 2. */
+            /** @description The dates the pass may check. Not allowed for a standing pass (`400 scanner_pass.standing_scope`). */
+            sessions?: components["schemas"]["ScannerPassSessionInput"][];
+            /** @description How many phones may use the pass at the same time. Default 1 with `controller_name`, else 2. */
             max_devices?: number;
             /**
              * Format: date-time
              * @description Start of the window. Send both `valid_from` and `valid_until` or
              *     neither; without them the window is from 4 hours before the
              *     earliest doors opening (or start) of the dates to 6 hours after
-             *     the latest start. Not allowed for a demo pass.
+             *     the latest start. A standing pass starts now when it is absent.
+             *     Not allowed for a demo pass.
              */
             valid_from?: string;
             /**
              * Format: date-time
-             * @description End of the window, after `valid_from`. Not allowed for a demo pass.
+             * @description End of the window, after `valid_from`. For a standing pass it may
+             *     be sent alone or left out (no end). Not allowed for a demo pass.
              */
             valid_until?: string;
             /** @description Show the guest name on the ticket cards of the pass's devices. Default false. */
@@ -39687,18 +39760,26 @@ export interface components {
             /** @description New name of the pass. */
             label?: string;
             /**
+             * @description New name of the controller; the phones already paired get it too.
+             *     A pass named by its controller gets the new name as its label,
+             *     unless `label` is sent.
+             */
+            controller_name?: string;
+            /**
              * Format: date-time
-             * @description New start of the window (standard pass only).
+             * @description New start of the window (not for a demo pass).
              */
             valid_from?: string;
             /**
              * Format: date-time
-             * @description New end of the window, after the start (standard pass only).
+             * @description New end of the window, after the start (not for a demo pass).
+             *     Null removes the end of a standing pass; for another kind null is
+             *     `422 scanner_pass.invalid_window`.
              */
-            valid_until?: string;
+            valid_until?: string | null;
             /** @description New number of phones; not lower than the phones that already use the pass. */
             max_devices?: number;
-            /** @description The new dates of the pass; they replace the old dates as a whole. */
+            /** @description The new dates of the pass; they replace the old dates as a whole. Not allowed for a standing pass (`400 scanner_pass.standing_scope`). */
             sessions?: components["schemas"]["ScannerPassSessionInput"][];
             /** @description Turn the guest name on the ticket cards of the pass's devices on or off. */
             show_guest_names?: boolean;
@@ -39736,7 +39817,7 @@ export interface components {
             id: string;
             /** @description Name of the pass. */
             label: string;
-            /** @description `standard` or `demo`. */
+            /** @description `standard`, `standing` or `demo`. */
             kind: string;
             /**
              * Format: date-time
@@ -39745,7 +39826,7 @@ export interface components {
             valid_from: string | null;
             /**
              * Format: date-time
-             * @description End of the window, in UTC; null for a demo pass.
+             * @description End of the window, in UTC; null for a demo pass and for a standing pass without an end.
              */
             valid_until: string | null;
             /** @description How many phones may use the pass at the same time (M). */
@@ -39780,12 +39861,17 @@ export interface components {
              *     `closed_at` plus 24 hours. Null while the pass is active.
              */
             upload_until: string | null;
-            /** @description The live dates of the pass in the organization. */
+            /**
+             * @description The live dates of the pass in the organization. Always empty for a
+             *     standing pass: it checks every event of the organization.
+             */
             sessions: components["schemas"]["ScannerAppPassSession"][];
             /** @description The live devices of the pass, oldest first. */
             devices: components["schemas"]["ScannerPassDevice"][];
             /** @description True when the ticket cards of the pass's devices carry the guest name. */
             show_guest_names: boolean;
+            /** @description Name of the controller given by the organizer; null when each phone has the name typed at pairing. */
+            controller_name: string | null;
         };
         /** @description Controller passes of an organization, newest first, at most 100. */
         ScannerPassList: {
@@ -39803,6 +39889,114 @@ export interface components {
             pass: components["schemas"]["ScannerPass"];
             /** @description The pairing link of the pass; it works for every phone until the pass is full or its window ends. */
             pairing: components["schemas"]["ScannerPairingLink"];
+        };
+        /** @description Optional body of `POST .../scanner/passes/{pass_id}/link`. */
+        ScannerPassLinkRequest: {
+            /**
+             * @description True: the first phone paired with the new link takes the place of
+             *     the phones already on the pass, which are revoked at that moment.
+             *     Until then they keep working. After it the link is an ordinary
+             *     one. Default false.
+             */
+            replace_device?: boolean;
+        };
+        /** @description Body of `POST .../scanner/passes/{pass_id}/send-email`. */
+        ScannerPassEmailRequest: {
+            /**
+             * Format: email
+             * @description Address of the controller.
+             */
+            email: string;
+            /** @description The current pairing code of this pass, as the link routes return it. */
+            code: string;
+            /** @description Language of the letter (`en`, `ru`, `uk` or `es`; another value is English). Default is the language of the organization. */
+            locale?: string;
+        };
+        /** @description The letter is accepted for sending. */
+        ScannerPassEmailResponse: {
+            /** @description Always `queued`. */
+            status: string;
+        };
+        /** @description An open controller pass in the overview. */
+        ScannerController: {
+            /**
+             * Format: uuid
+             * @description Id of the controller pass.
+             */
+            pass_id: string;
+            /** @description Name of the controller, or the label of a pass without one. */
+            name: string;
+            /** @description `standard`, `standing` or `demo`. */
+            kind: string;
+            /** @description Always `active`; closed passes are not listed. */
+            state: string;
+            /**
+             * Format: date-time
+             * @description End of the pass, in UTC; null when it has no end.
+             */
+            valid_until: string | null;
+            /** @description False when the pass is limited to some categories or sectors of the date. */
+            all_tiers: boolean;
+            /** @description Phones of the pass that can check tickets now. A phone not used for 30 days is not counted. */
+            phones_connected: number;
+            /** @description How many phones may use the pass at the same time. */
+            max_devices: number;
+            /**
+             * Format: date-time
+             * @description The last request of any phone of the pass, in UTC; null before the first one.
+             */
+            last_seen_at: string | null;
+            /**
+             * Format: date-time
+             * @description When the pass was created, in UTC.
+             */
+            created_at: string;
+        };
+        /** @description One of the next dates with the people who check tickets on it. */
+        ScannerOverviewSession: {
+            /**
+             * Format: uuid
+             * @description Id of the date (session).
+             */
+            session_id: string;
+            /**
+             * Format: uuid
+             * @description Id of the event.
+             */
+            event_id: string;
+            /** @description Name of the event. */
+            event_name: string;
+            /**
+             * Format: date-time
+             * @description Start of the date, in UTC.
+             */
+            start_at: string;
+            /** @description IANA time zone of the venue. */
+            timezone: string | null;
+            /** @description Name of the venue. */
+            venue_name: string | null;
+            /**
+             * Format: date-time
+             * @description When the doors open, in UTC; null when it is not set.
+             */
+            doors_open_at: string | null;
+            /** @description Active tickets of the date. */
+            tickets_total: number;
+            /**
+             * @description Phones that can check tickets on this date: of its `controllers`,
+             *     of the standing passes that are still open when it starts and the
+             *     personal phones of the organizers.
+             */
+            phones_connected: number;
+            /** @description Open passes of this date. Standing passes are listed once, in `standing`. */
+            controllers: components["schemas"]["ScannerController"][];
+        };
+        /** @description The next dates of an organization with their controllers. */
+        ScannerOverview: {
+            /** @description Dates from 6 hours ago on, by start, at most 50. Cancelled, draft and partner dates are left out. */
+            sessions: components["schemas"]["ScannerOverviewSession"][];
+            /** @description Open standing passes, oldest first. */
+            standing: components["schemas"]["ScannerController"][];
         };
         /**
          * @description One scan as MACS reports it. The ticket is named by
@@ -81559,7 +81753,7 @@ export interface operations {
     listScannerPasses: {
         parameters: {
             query?: {
-                /** @description Keep only the passes with a date of this event. */
+                /** @description Keep only the passes that check a date of this event, standing passes included. */
                 event_id?: string;
             };
             header?: never;
@@ -81652,7 +81846,7 @@ export interface operations {
                     "application/json": components["schemas"]["ScannerPassCreateResponse"];
                 };
             };
-            /** @description The body is not a JSON object (`scanner_pass.invalid_body`) or org_id is not a UUID (`org.invalid_id`). */
+            /** @description The body is not a JSON object (`scanner_pass.invalid_body`), dates were sent for a standing pass (`scanner_pass.standing_scope`) or org_id is not a UUID (`org.invalid_id`). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -81685,7 +81879,8 @@ export interface operations {
                 };
             };
             /**
-             * @description `scanner_pass.invalid` (label, kind, max_devices or no dates),
+             * @description `scanner_pass.invalid` (label, controller_name, kind, max_devices
+             *     or no dates),
              *     `scanner_pass.invalid_window` (only one end, the end not after the
              *     start, or a window on a demo pass), `scanner_pass.invalid_session`
              *     (a date that is not a live date of this organization),
@@ -81903,7 +82098,7 @@ export interface operations {
                     "application/json": components["schemas"]["ScannerPass"];
                 };
             };
-            /** @description The body is not a JSON object or names no field (`scanner_pass.invalid_body`), or org_id is not a UUID. */
+            /** @description The body is not a JSON object or names no field (`scanner_pass.invalid_body`), dates were sent for a standing pass (`scanner_pass.standing_scope`), or org_id is not a UUID. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -81985,7 +82180,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ScannerPassLinkRequest"];
+            };
+        };
         responses: {
             /** @description The new code, its link and its QR picture (no `expires_at`). */
             200: {
@@ -81996,7 +82195,7 @@ export interface operations {
                     "application/json": components["schemas"]["ScannerPairingLink"];
                 };
             };
-            /** @description org_id is not a valid UUID (`org.invalid_id`). */
+            /** @description The body is not a JSON object (`scanner_pass.invalid_body`) or org_id is not a valid UUID (`org.invalid_id`). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -82042,6 +82241,181 @@ export interface operations {
                 };
             };
             /** @description The link could not be issued (`scanner_pass.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    sendScannerPassEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description UUID of the controller pass. */
+                pass_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScannerPassEmailRequest"];
+            };
+        };
+        responses: {
+            /** @description The letter is queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerPassEmailResponse"];
+                };
+            };
+            /** @description The body is not a JSON object (`scanner_pass.invalid_body`) or org_id is not a UUID (`org.invalid_id`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No `scanner_pass.manage` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `scanner_pass.not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description `scanner_pass.invalid_email`, or `scanner_pass.invalid_code`: not the
+             *     current code of this pass, or the pass is closed.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many letters in the last hour (`scanner_pass.email_limit`); see `Retry-After`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The letter could not be queued (`scanner_pass.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getScannerOverview: {
+        parameters: {
+            query?: {
+                /** @description Keep only the dates of this event. */
+                event_id?: string;
+            };
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dates and the standing controllers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerOverview"];
+                };
+            };
+            /** @description event_id is not a UUID (`scanner_pass.invalid_filter`) or org_id is not a UUID (`org.invalid_id`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No `scanner_pass.manage` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The overview could not be read (`scanner_pass.failed`). */
             500: {
                 headers: {
                     [name: string]: unknown;

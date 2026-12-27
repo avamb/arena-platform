@@ -27,6 +27,9 @@ const (
 const (
 	PassKindStandard = "standard"
 	PassKindDemo     = "demo"
+	// PassKindStanding checks every live date of the organization, the ones
+	// created later included (scanner_pass_scope, migration 0268).
+	PassKindStanding = "standing"
 )
 
 // Device platforms (scanner_devices.platform).
@@ -121,7 +124,7 @@ type Me struct {
 type MePass struct {
 	ID         uuid.UUID
 	Label      string
-	Kind       string // PassKindStandard | PassKindDemo
+	Kind       string // PassKindStandard | PassKindDemo | PassKindStanding
 	ValidFrom  *time.Time
 	ValidUntil *time.Time
 	// State is PassStateActive or PassStateClosed; ClosedAt and UploadUntil
@@ -241,6 +244,13 @@ func TouchLastSeen(ctx context.Context, db gen.DBTX, deviceID uuid.UUID, now tim
 // the pass comes from d (State, PassClosedAt, PassUploadUntil, set by
 // Authenticate): closed for StateUploadOnly, active otherwise.
 func Describe(ctx context.Context, db gen.DBTX, d Device) (Me, error) {
+	return DescribeAt(ctx, db, d, time.Now())
+}
+
+// DescribeAt is Describe at the clock now: a standing pass has the dates
+// ListSessions answers at now (at most SessionListLimit, the nearest to now),
+// in date order, each with every category.
+func DescribeAt(ctx context.Context, db gen.DBTX, d Device, now time.Time) (Me, error) {
 	q := gen.New(db)
 	name, err := q.GetOrganizationNameForScanner(ctx, d.OrgID)
 	if err != nil {
@@ -257,8 +267,16 @@ func Describe(ctx context.Context, db gen.DBTX, d Device) (Me, error) {
 	if err != nil {
 		return Me{}, fmt.Errorf("scannerapp: read pass: %w", err)
 	}
-	rows, err := q.ListScannerPassSessions(ctx, p.ID, d.OrgID)
-	if err != nil {
+	var rows []gen.ScannerPassSessionRow
+	if p.Kind == PassKindStanding {
+		dates, _, err := listSessionRows(ctx, db, d.OrgID, d.PassID, now)
+		if err != nil {
+			return Me{}, err
+		}
+		for _, s := range dates {
+			rows = append(rows, gen.ScannerPassSessionRow{SessionID: s.SessionID, EventID: s.EventID, AllTiers: true})
+		}
+	} else if rows, err = q.ListScannerPassSessions(ctx, p.ID, d.OrgID); err != nil {
 		return Me{}, fmt.Errorf("scannerapp: read pass sessions: %w", err)
 	}
 	mp := &MePass{
@@ -287,14 +305,22 @@ func Describe(ctx context.Context, db gen.DBTX, d Device) (Me, error) {
 
 // CreatePassParams describe a new controller pass.
 type CreatePassParams struct {
-	OrgID      uuid.UUID
-	Label      string
-	Kind       string // PassKindStandard (default when empty) | PassKindDemo
+	OrgID uuid.UUID
+	// Label may be empty when ControllerName is set: the label is then the
+	// name of the controller.
+	Label string
+	Kind  string // PassKindStandard (default when empty) | PassKindDemo | PassKindStanding
+	// ValidFrom of a standing pass is now when nil; its ValidUntil nil means
+	// "until it is turned off".
 	ValidFrom  *time.Time
 	ValidUntil *time.Time
 	MaxDevices int
 	CreatedBy  *uuid.UUID
-	Sessions   []CreatePassSession
+	// Sessions must be empty for a standing pass (ErrStandingScope).
+	Sessions []CreatePassSession
+	// ControllerName, when not blank, is the name of every device of the
+	// pass, whatever the app sends at pairing (at most MaxLabelLen characters).
+	ControllerName string
 }
 
 // CreatePassSession is one date of a new pass; no TierIDs means every
@@ -313,11 +339,15 @@ type CreatePassSession struct {
 // ErrForeignSession / ErrForeignTier and nothing is written.
 func CreatePass(ctx context.Context, db TxDB, params CreatePassParams, now time.Time) (uuid.UUID, error) {
 	label := strings.TrimSpace(params.Label)
+	controller := strings.TrimSpace(params.ControllerName)
+	if label == "" {
+		label = controller
+	}
 	kind := params.Kind
 	if kind == "" {
 		kind = PassKindStandard
 	}
-	if label == "" || len([]rune(label)) > MaxLabelLen || params.MaxDevices < 1 || params.MaxDevices > 1<<20 {
+	if label == "" || len([]rune(label)) > MaxLabelLen || len([]rune(controller)) > MaxLabelLen || params.MaxDevices < 1 || params.MaxDevices > 1<<20 {
 		return uuid.Nil, ErrInvalidPass
 	}
 	switch kind {
@@ -327,6 +357,17 @@ func CreatePass(ctx context.Context, db TxDB, params CreatePassParams, now time.
 		}
 	case PassKindStandard:
 		if params.ValidFrom == nil || params.ValidUntil == nil || !params.ValidUntil.After(*params.ValidFrom) {
+			return uuid.Nil, ErrInvalidPass
+		}
+	case PassKindStanding:
+		if len(params.Sessions) > 0 {
+			return uuid.Nil, ErrStandingScope
+		}
+		if params.ValidFrom == nil {
+			from := now
+			params.ValidFrom = &from
+		}
+		if params.ValidUntil != nil && !params.ValidUntil.After(*params.ValidFrom) {
 			return uuid.Nil, ErrInvalidPass
 		}
 	default:
@@ -345,6 +386,7 @@ func CreatePass(ctx context.Context, db TxDB, params CreatePassParams, now time.
 			OrgID: params.OrgID, Label: label, Kind: kind,
 			ValidFrom: params.ValidFrom, ValidUntil: params.ValidUntil,
 			MaxDevices: int32(params.MaxDevices), CreatedByUserID: params.CreatedBy, CreatedAt: now, //nolint:gosec // 1..1<<20, checked above
+			ControllerName: strPtr(controller),
 		})
 		if err != nil {
 			return fmt.Errorf("scannerapp: insert pass: %w", err)
@@ -585,7 +627,7 @@ func CreateOrganizerDevice(ctx context.Context, db gen.DBTX, params DeviceParams
 // with its raw access token (shown once). The pass row is locked FOR UPDATE,
 // so two creations of the same pass serialize. Refused: a pass not of the
 // organization (ErrPassNotFound), a revoked pass (ErrPassRevoked), a
-// standard pass whose window ended (ErrAccessEnded) and a pass that already
+// standard or standing pass whose window ended (ErrAccessEnded) and a pass that already
 // has max_devices non-revoked devices (ErrTooManyDevices).
 func CreatePassDevice(ctx context.Context, db TxDB, params DeviceParams, now time.Time) (Device, string, error) {
 	label, err := checkDevice(params)
@@ -608,7 +650,7 @@ func CreatePassDevice(ctx context.Context, db TxDB, params DeviceParams, now tim
 		if p.RevokedAt != nil {
 			return ErrPassRevoked
 		}
-		if p.Kind != PassKindDemo && (p.ValidUntil == nil || !now.Before(*p.ValidUntil)) {
+		if windowEnded(p.Kind, p.ValidUntil, now) {
 			return ErrAccessEnded
 		}
 		n, err := q.CountLiveScannerDevicesOfPass(ctx, p.ID)

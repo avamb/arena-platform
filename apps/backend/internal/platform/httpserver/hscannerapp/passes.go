@@ -6,6 +6,7 @@ package hscannerapp
 // so a pass of another organization is the route's own 404.
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -28,7 +29,8 @@ type PassSessionInput struct {
 	SectorKeys    []string    `json:"sector_keys"`
 }
 
-// CreatePassRequest is the body of POST .../scanner/passes.
+// CreatePassRequest is the body of POST .../scanner/passes. label may be left
+// out when controller_name is sent: the pass then has the controller's name.
 type CreatePassRequest struct {
 	Label      string             `json:"label"`
 	Kind       string             `json:"kind"`
@@ -39,18 +41,38 @@ type CreatePassRequest struct {
 	// ShowGuestNames: the ticket cards of the pass's devices carry the
 	// guest name (default false).
 	ShowGuestNames *bool `json:"show_guest_names"`
+	// ControllerName is the name of every phone of the pass, whatever the
+	// app sends at pairing.
+	ControllerName *string `json:"controller_name"`
+}
+
+// optionalTime is a time of a PATCH body: Present false when the key was
+// absent (keep), Present true with a nil Value for null.
+type optionalTime struct {
+	Present bool
+	Value   *time.Time
+}
+
+func (o *optionalTime) UnmarshalJSON(data []byte) error {
+	o.Present, o.Value = true, nil
+	return json.Unmarshal(data, &o.Value)
 }
 
 // PatchPassRequest is the body of PATCH .../scanner/passes/{pass_id}; an
-// absent field stays as it is, sessions replaces the dates as a whole.
+// absent field stays as it is, sessions replaces the dates as a whole. A
+// null valid_until removes the end of a standing pass (422
+// scanner_pass.invalid_window for another kind); null in any other field is
+// the same as absent.
 type PatchPassRequest struct {
 	Label      *string             `json:"label"`
 	ValidFrom  *time.Time          `json:"valid_from"`
-	ValidUntil *time.Time          `json:"valid_until"`
+	ValidUntil optionalTime        `json:"valid_until"`
 	MaxDevices *int                `json:"max_devices"`
 	Sessions   *[]PassSessionInput `json:"sessions"`
 	// ShowGuestNames turns the guest name on the ticket cards on or off.
 	ShowGuestNames *bool `json:"show_guest_names"`
+	// ControllerName renames the controller and the connected phones.
+	ControllerName *string `json:"controller_name"`
 }
 
 // PassBody is a controller pass as the organizer sees it.
@@ -74,6 +96,15 @@ type PassBody struct {
 	// ShowGuestNames: the ticket cards of the pass's devices carry the
 	// guest name.
 	ShowGuestNames bool `json:"show_guest_names"`
+	// ControllerName is null when each phone has the name typed at pairing.
+	ControllerName *string `json:"controller_name"`
+}
+
+// LinkPassRequest is the optional body of POST .../passes/{pass_id}/link.
+type LinkPassRequest struct {
+	// ReplaceDevice: the first phone paired with the new link takes the place
+	// of the phones already on the pass.
+	ReplaceDevice bool `json:"replace_device"`
 }
 
 // PassDevice is a live device of a pass.
@@ -103,6 +134,7 @@ func buildPass(p scannerapp.Pass) PassBody {
 		Devices:  make([]PassDevice, 0, len(p.Devices)),
 
 		ShowGuestNames: p.ShowGuestNames,
+		ControllerName: p.ControllerName,
 	}
 	for _, s := range p.Sessions {
 		tiers := s.TierIDs
@@ -135,7 +167,10 @@ func writePassErr(w http.ResponseWriter, r *http.Request, err error) bool {
 		writePassNotFound(w, r)
 	case errors.Is(err, scannerapp.ErrInvalidWindow):
 		writeErr(w, r, http.StatusUnprocessableEntity, "scanner_pass.invalid_window",
-			"valid_until must be after valid_from, and a demo pass has no time window")
+			"valid_until must be after valid_from, a demo pass has no time window, and only a standing pass may have no valid_until")
+	case errors.Is(err, scannerapp.ErrStandingScope):
+		writeErr(w, r, http.StatusBadRequest, "scanner_pass.standing_scope",
+			"a standing pass checks every event of the organization; send no sessions, categories or sectors")
 	case errors.Is(err, scannerapp.ErrMaxDevicesBelowAccepted):
 		writeErr(w, r, http.StatusUnprocessableEntity, "scanner_pass.max_devices_below_accepted",
 			"max_devices is lower than the number of devices that already use the pass; revoke a device first")
@@ -158,7 +193,7 @@ func writePassErr(w http.ResponseWriter, r *http.Request, err error) bool {
 
 func writeInvalidPass(w http.ResponseWriter, r *http.Request) {
 	writeErr(w, r, http.StatusUnprocessableEntity, "scanner_pass.invalid",
-		"label must be 1 to 80 characters, kind standard or demo, max_devices 1 to 50, and the pass needs at least one session")
+		"label and controller_name must be 1 to 80 characters, kind standard, standing or demo, max_devices 1 to 50, and a pass that is not standing needs at least one session")
 }
 
 func writePassNotFound(w http.ResponseWriter, r *http.Request) {
@@ -197,7 +232,7 @@ func (h *Handler) passFailed(w http.ResponseWriter, r *http.Request, what string
 // HandleCreatePass serves POST /v1/organizations/{org_id}/scanner/passes.
 //
 //	201 CreatePassResponse (the pass and its pairing link)
-//	400 scanner_pass.invalid_body
+//	400 scanner_pass.invalid_body / standing_scope
 //	403 scanner_pass.demo_forbidden (a demo pass, not a platform superadmin)
 //	422 scanner_pass.invalid / invalid_window / invalid_session / invalid_tier / window_ended
 func (h *Handler) HandleCreatePass(w http.ResponseWriter, r *http.Request) {
@@ -208,14 +243,15 @@ func (h *Handler) HandleCreatePass(w http.ResponseWriter, r *http.Request) {
 	var req CreatePassRequest
 	if !readJSON(r, &req) {
 		writeErr(w, r, http.StatusBadRequest, "scanner_pass.invalid_body",
-			"the request body is not a JSON object with label, kind, sessions, max_devices, valid_from and valid_until")
+			"the request body is not a JSON object with label or controller_name, kind, sessions, max_devices, valid_from and valid_until")
 		return
 	}
 	kind := strings.TrimSpace(req.Kind)
 	if kind == "" {
 		kind = scannerapp.PassKindStandard
 	}
-	if kind != scannerapp.PassKindStandard && kind != scannerapp.PassKindDemo {
+	standing := kind == scannerapp.PassKindStanding
+	if kind != scannerapp.PassKindStandard && kind != scannerapp.PassKindDemo && !standing {
 		writeInvalidPass(w, r)
 		return
 	}
@@ -224,24 +260,45 @@ func (h *Handler) HandleCreatePass(w http.ResponseWriter, r *http.Request) {
 			"only a platform superadmin creates a demo pass")
 		return
 	}
+	if standing && len(req.Sessions) > 0 {
+		writePassErr(w, r, scannerapp.ErrStandingScope)
+		return
+	}
+	controller := ""
 	maxDevices := scannerapp.DefaultPassDevices
+	if req.ControllerName != nil {
+		controller = strings.TrimSpace(*req.ControllerName)
+		if controller == "" {
+			writeInvalidPass(w, r)
+			return
+		}
+		// One controller, one phone.
+		maxDevices = 1
+	}
 	if req.MaxDevices != nil {
 		maxDevices = *req.MaxDevices
 	}
 	label := strings.TrimSpace(req.Label)
-	if label == "" || len([]rune(label)) > scannerapp.MaxLabelLen || len(req.Sessions) == 0 ||
+	if label == "" {
+		label = controller
+	}
+	if label == "" || len([]rune(label)) > scannerapp.MaxLabelLen || len([]rune(controller)) > scannerapp.MaxLabelLen ||
+		(len(req.Sessions) == 0 && !standing) ||
 		maxDevices < 1 || maxDevices > scannerapp.MaxPassDevices {
 		writeInvalidPass(w, r)
 		return
 	}
 	from, until := req.ValidFrom, req.ValidUntil
-	if (from == nil) != (until == nil) || (kind == scannerapp.PassKindDemo && from != nil) ||
-		(from != nil && !until.After(*from)) {
+	now := h.now()
+	if standing && from == nil {
+		from = &now
+	}
+	if (!standing && (from == nil) != (until == nil)) || (kind == scannerapp.PassKindDemo && from != nil) ||
+		(from != nil && until != nil && !until.After(*from)) {
 		writePassErr(w, r, scannerapp.ErrInvalidWindow)
 		return
 	}
 	ctx := r.Context()
-	now := h.now()
 	sessions := passSessions(req.Sessions)
 	if kind == scannerapp.PassKindStandard && from == nil {
 		ids := make([]uuid.UUID, 0, len(sessions))
@@ -267,7 +324,7 @@ func (h *Handler) HandleCreatePass(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = tx.Rollback(ctx) }()
 	id, err := scannerapp.CreatePass(ctx, tx, scannerapp.CreatePassParams{
 		OrgID: orgID, Label: label, Kind: kind, ValidFrom: from, ValidUntil: until,
-		MaxDevices: maxDevices, CreatedBy: &by, Sessions: sessions,
+		MaxDevices: maxDevices, CreatedBy: &by, Sessions: sessions, ControllerName: controller,
 	}, now)
 	if err != nil {
 		if !writePassErr(w, r, err) {
@@ -314,15 +371,9 @@ func (h *Handler) HandleListPasses(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var eventID *uuid.UUID
-	if raw := strings.TrimSpace(r.URL.Query().Get("event_id")); raw != "" {
-		id, err := uuid.Parse(raw)
-		if err != nil {
-			httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
-				"scanner_pass.invalid_filter", "event_id must be a UUID", r, map[string]any{"field": "event_id"}))
-			return
-		}
-		eventID = &id
+	eventID, ok := queryEvent(w, r)
+	if !ok {
+		return
 	}
 	list, err := scannerapp.ListPasses(r.Context(), h.Pool, orgID, eventID, h.now())
 	if err != nil {
@@ -362,7 +413,7 @@ func (h *Handler) HandleGetPass(w http.ResponseWriter, r *http.Request) {
 // change would give them access back) are audited one by one.
 //
 //	200 PassBody
-//	400 scanner_pass.invalid_body (also: no field to change)
+//	400 scanner_pass.invalid_body (also: no field to change) / standing_scope
 //	404 scanner_pass.not_found
 //	422 scanner_pass.invalid / invalid_window / max_devices_below_accepted / invalid_session / invalid_tier
 func (h *Handler) HandlePatchPass(w http.ResponseWriter, r *http.Request) {
@@ -377,19 +428,21 @@ func (h *Handler) HandlePatchPass(w http.ResponseWriter, r *http.Request) {
 	var req PatchPassRequest
 	if !readJSON(r, &req) {
 		writeErr(w, r, http.StatusBadRequest, "scanner_pass.invalid_body",
-			"the request body is not a JSON object with label, valid_from, valid_until, max_devices or sessions")
+			"the request body is not a JSON object with label, controller_name, valid_from, valid_until, max_devices or sessions")
 		return
 	}
-	if req.Label == nil && req.ValidFrom == nil && req.ValidUntil == nil && req.MaxDevices == nil && req.Sessions == nil && req.ShowGuestNames == nil {
+	if req.Label == nil && req.ValidFrom == nil && !req.ValidUntil.Present && req.MaxDevices == nil && req.Sessions == nil && req.ShowGuestNames == nil && req.ControllerName == nil {
 		writeErr(w, r, http.StatusBadRequest, "scanner_pass.invalid_body",
-			"send at least one of label, valid_from, valid_until, max_devices, sessions or show_guest_names")
+			"send at least one of label, controller_name, valid_from, valid_until, max_devices, sessions or show_guest_names")
 		return
 	}
 	params := scannerapp.UpdatePassParams{
 		OrgID: orgID, PassID: id, Label: req.Label,
-		ValidFrom: req.ValidFrom, ValidUntil: req.ValidUntil, MaxDevices: req.MaxDevices,
-		ShowGuestNames: req.ShowGuestNames,
-		Now:            h.now(),
+		ValidFrom: req.ValidFrom, ValidUntil: req.ValidUntil.Value, MaxDevices: req.MaxDevices,
+		ClearValidUntil: req.ValidUntil.Present && req.ValidUntil.Value == nil,
+		ShowGuestNames:  req.ShowGuestNames,
+		ControllerName:  req.ControllerName,
+		Now:             h.now(),
 	}
 	changed := []string{}
 	if req.ShowGuestNames != nil {
@@ -398,10 +451,13 @@ func (h *Handler) HandlePatchPass(w http.ResponseWriter, r *http.Request) {
 	if req.Label != nil {
 		changed = append(changed, "label")
 	}
+	if req.ControllerName != nil {
+		changed = append(changed, "controller_name")
+	}
 	if req.ValidFrom != nil {
 		changed = append(changed, "valid_from")
 	}
-	if req.ValidUntil != nil {
+	if req.ValidUntil.Present {
 		changed = append(changed, "valid_until")
 	}
 	if req.MaxDevices != nil {
@@ -465,9 +521,12 @@ func (h *Handler) HandleRevokePass(w http.ResponseWriter, r *http.Request) {
 // HandleLinkPass serves POST /v1/organizations/{org_id}/scanner/passes/{pass_id}/link:
 // a new pairing link of the pass; the old codes stop working and a turned-off
 // pass is turned on again (its devices past their upload term are revoked,
-// each audited as v1.scanner_app.device_revoke, reason pass_ended).
+// each audited as v1.scanner_app.device_revoke, reason pass_ended). The body
+// is optional; {"replace_device": true} makes a link for a new phone of the
+// same controller (scannerapp.IssueReplacingPassCode).
 //
 //	200 PairingLink (code, link, qr_png)
+//	400 scanner_pass.invalid_body (a body that is not a JSON object)
 //	404 scanner_pass.not_found
 //	422 scanner_pass.window_ended
 func (h *Handler) HandleLinkPass(w http.ResponseWriter, r *http.Request) {
@@ -479,8 +538,18 @@ func (h *Handler) HandleLinkPass(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var req LinkPassRequest
+	if !readOptionalJSON(r, &req) {
+		writeErr(w, r, http.StatusBadRequest, "scanner_pass.invalid_body",
+			"the request body is not a JSON object with replace_device")
+		return
+	}
 	by := userID
-	issued, err := scannerapp.IssuePassCode(r.Context(), h.Pool, orgID, id, &by, h.now())
+	issue := scannerapp.IssuePassCode
+	if req.ReplaceDevice {
+		issue = scannerapp.IssueReplacingPassCode
+	}
+	issued, err := issue(r.Context(), h.Pool, orgID, id, &by, h.now())
 	if err != nil {
 		if !writePassErr(w, r, err) {
 			h.passFailed(w, r, "issue a link of the pass", err)
@@ -489,7 +558,7 @@ func (h *Handler) HandleLinkPass(w http.ResponseWriter, r *http.Request) {
 	}
 	h.auditPassEnded(r, orgID, userID, issued.RevokedDevices)
 	h.writeAudit(r, "user", userID.String(), "v1.scanner_pass.link", "scanner_pass", id.String(),
-		map[string]any{"org_id": orgID.String(), "reenabled": issued.PassReenabled})
+		map[string]any{"org_id": orgID.String(), "reenabled": issued.PassReenabled, "replace_device": issued.ReplaceDevice})
 	httputil.WriteJSON(w, http.StatusOK, h.pairingLink(issued.Code))
 }
 

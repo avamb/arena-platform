@@ -40,6 +40,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/reservationexpiry"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesalert"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesubscribe"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/scannerapp"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/scanreport"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/sessionchange"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
@@ -128,6 +129,7 @@ func letterJobTypes() []string {
 		referral.JobTypeOrganizerEmail,
 		referral.JobTypeReversalEmail,
 		refunds.JobTypeBuyerEmail,
+		scannerapp.JobTypePassEmail,
 		refunds.JobTypeScannedAlertEmail,
 		salesalert.JobTypeAlertEmail,
 		salesubscribe.JobTypeConfirmEmail,

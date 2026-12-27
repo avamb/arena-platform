@@ -257,7 +257,7 @@ type GateFacts struct {
 	IsPass       bool
 	PassAllTiers bool
 	TierInPass   bool
-	// PassValidFrom is the start of a standard pass window (nil for demo
+	// PassValidFrom is the start of a standard or standing pass (nil for demo
 	// and organizer devices).
 	PassValidFrom *time.Time
 	DoorsOpenAt   *time.Time

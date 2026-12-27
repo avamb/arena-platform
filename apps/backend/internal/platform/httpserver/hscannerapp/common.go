@@ -36,9 +36,22 @@ func writeNoDB(w http.ResponseWriter, r *http.Request) {
 // readJSON decodes one JSON object of at most maxBodyBytes into dst. Unknown
 // members are ignored, so a newer app can send more than this server reads.
 func readJSON(r *http.Request, dst any) bool {
+	return readBody(r, dst, false)
+}
+
+// readOptionalJSON is readJSON for a route whose body may be left out: an
+// empty body leaves dst as it is.
+func readOptionalJSON(r *http.Request, dst any) bool {
+	return readBody(r, dst, true)
+}
+
+func readBody(r *http.Request, dst any, optional bool) bool {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
-	if err != nil || len(raw) > maxBodyBytes || strings.TrimSpace(string(raw)) == "" {
+	if err != nil || len(raw) > maxBodyBytes {
 		return false
+	}
+	if strings.TrimSpace(string(raw)) == "" {
+		return optional
 	}
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	if err := dec.Decode(dst); err != nil || dec.More() {

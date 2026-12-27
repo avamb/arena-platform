@@ -111,7 +111,8 @@ WHERE  t.id = $1
   AND  t.session_id = ANY($3::uuid[])
   AND  (($4::uuid IS NULL AND s.end_at >= $5)
         OR ($4::uuid IS NOT NULL AND EXISTS (
-            SELECT 1 FROM scanner_pass_sessions ps WHERE ps.pass_id = $4::uuid AND ps.session_id = t.session_id)));
+            SELECT 1 FROM scanner_pass_scope ps WHERE ps.pass_id = $4::uuid AND ps.session_id = t.session_id
+              AND (NOT ps.standing OR s.end_at >= $5))));
 
 -- ── the locked ticket ───────────────────────────────────────────────────────
 
@@ -171,7 +172,7 @@ LIMIT  1;
 
 -- name: ScannerSessionRules :one
 SELECT COALESCE(s.doors_open_at, s.start_at - interval '1 hour') AS doors_open_at, s.scan_exit_enabled, s.status = 'cancelled',
-       (SELECT ps.all_tiers AND ps.sector_plan_version_id IS NULL FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id),
+       (SELECT ps.all_tiers AND ps.sector_plan_version_id IS NULL FROM scanner_pass_scope ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id),
        scanner_pass_ticket_allowed($2::uuid, s.id, $3::uuid, (SELECT seat_key FROM tickets WHERE id = $4), $4)
 FROM   sessions s
 WHERE  s.id = $1;
@@ -179,11 +180,11 @@ WHERE  s.id = $1;
 -- name: ScannerAllowedGates :many
 SELECT DISTINCT p.label
 FROM   scanner_passes p
-JOIN   scanner_pass_sessions ps ON ps.pass_id = p.id AND ps.session_id = $2
+JOIN   scanner_pass_scope ps ON ps.pass_id = p.id AND ps.session_id = $2
 WHERE  p.org_id = $1
   AND  p.id <> $4
   AND  p.revoked_at IS NULL
-  AND  (p.kind = 'demo' OR p.valid_until > $5)
+  AND  (p.kind = 'demo' OR (p.kind = 'standing' AND p.valid_until IS NULL) OR p.valid_until > $5)
   AND  scanner_pass_ticket_allowed(p.id, ps.session_id, $3::uuid, (SELECT seat_key FROM tickets WHERE id = $6), $6)
 ORDER  BY p.label;
 
@@ -230,7 +231,8 @@ WHERE  s.deleted_at IS NULL
   AND  s.sales_mode <> 'external'
   AND  (($2::uuid IS NULL AND s.end_at >= $3)
         OR ($2::uuid IS NOT NULL AND EXISTS (
-            SELECT 1 FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id)))
+            SELECT 1 FROM scanner_pass_scope ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id
+              AND (NOT ps.standing OR s.end_at >= $3))))
 ORDER  BY abs(extract(epoch FROM (s.start_at - $4::timestamptz))), s.start_at, s.id
 LIMIT  $5;
 
@@ -245,7 +247,8 @@ WHERE  s.deleted_at IS NULL
   AND  s.sales_mode <> 'external'
   AND  (($2::uuid IS NULL AND s.end_at >= $3)
         OR ($2::uuid IS NOT NULL AND EXISTS (
-            SELECT 1 FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id)))
+            SELECT 1 FROM scanner_pass_scope ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id
+              AND (NOT ps.standing OR s.end_at >= $3))))
   AND  s.id = $4;
 
 -- ── passes (migration 0231) ─────────────────────────────────────────────────

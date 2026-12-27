@@ -52,6 +52,9 @@ type IssuedCode struct {
 	// (reason ReasonPassEnded) because their upload term had ended; the
 	// caller writes a v1.scanner_app.device_revoke audit event for each.
 	RevokedDevices []uuid.UUID
+	// ReplaceDevice: the first phone paired with the code takes the place of
+	// the older devices of the pass.
+	ReplaceDevice bool
 }
 
 // IssueOrganizerCode issues a one-time pairing code for the person's own
@@ -97,10 +100,22 @@ func IssueOrganizerCode(ctx context.Context, db TxDB, orgID, userID uuid.UUID, n
 // (IssuedCode.PassReenabled); its devices still inside their upload term
 // become active again, the ones past it are revoked (pass_ended) in the same
 // transaction and listed in IssuedCode.RevokedDevices. Refused: a pass not of the organization
-// (ErrPassNotFound) and a standard pass whose window is over
+// (ErrPassNotFound) and a standard or standing pass whose window is over
 // (ErrPassWindowEnded). The pass row is locked FOR UPDATE.
 func IssuePassCode(ctx context.Context, db TxDB, orgID, passID uuid.UUID, by *uuid.UUID, now time.Time) (IssuedCode, error) {
-	var out IssuedCode
+	return issuePassCode(ctx, db, orgID, passID, by, false, now)
+}
+
+// IssueReplacingPassCode is IssuePassCode for a new phone of the same
+// controller: the first device paired with the code revokes the older
+// devices of the pass (device_replaced) in the pairing transaction. Until
+// then they work as before; after it the code is an ordinary one.
+func IssueReplacingPassCode(ctx context.Context, db TxDB, orgID, passID uuid.UUID, by *uuid.UUID, now time.Time) (IssuedCode, error) {
+	return issuePassCode(ctx, db, orgID, passID, by, true, now)
+}
+
+func issuePassCode(ctx context.Context, db TxDB, orgID, passID uuid.UUID, by *uuid.UUID, replace bool, now time.Time) (IssuedCode, error) {
+	out := IssuedCode{ReplaceDevice: replace}
 	err := inTx(ctx, db, func(tx pgx.Tx) error {
 		q := gen.New(tx)
 		p, err := q.LockScannerPassRow(ctx, passID, orgID)
@@ -133,6 +148,7 @@ func IssuePassCode(ctx context.Context, db TxDB, orgID, passID uuid.UUID, by *uu
 		exp := now.Add(PassCodeTTL)
 		code, err := insertCode(ctx, tx, gen.InsertScannerPairingCodeParams{
 			OrgID: orgID, PassID: &pid, CreatedByUserID: by, CreatedAt: now, ExpiresAt: exp,
+			ReplaceDevice: replace,
 		})
 		if err != nil {
 			return err
@@ -169,9 +185,11 @@ func insertCode(ctx context.Context, tx pgx.Tx, p gen.InsertScannerPairingCodePa
 }
 
 // windowEnded reports whether a pass of this kind and valid_until can no
-// longer check at now (a demo pass has no window).
+// longer check at now: the pass is closed by its window (ClosureOf, without
+// the turn-off).
 func windowEnded(kind string, validUntil *time.Time, now time.Time) bool {
-	return kind != PassKindDemo && (validUntil == nil || !now.Before(*validUntil))
+	_, closed := ClosureOf(kind, validUntil, nil, now)
+	return closed
 }
 
 // PairParams is the body of a pairing-code exchange.
@@ -182,7 +200,8 @@ type PairParams struct {
 	// DeviceLabel may be empty; at most MaxLabelLen characters.
 	DeviceLabel string
 	// ControllerName is kept for a pass code and ignored for an organizer
-	// code; at most MaxLabelLen characters.
+	// code; at most MaxLabelLen characters. The controller name of the pass,
+	// when it has one, wins over it.
 	ControllerName string
 }
 
@@ -193,6 +212,10 @@ type PairResult struct {
 	AccessExpiresAt  time.Time
 	RefreshToken     string
 	RefreshExpiresAt time.Time
+	// ReplacedDevices are the older devices of the pass a replacing code
+	// revoked (device_replaced); the caller writes a
+	// v1.scanner_app.device_revoke audit event for each.
+	ReplacedDevices []uuid.UUID
 }
 
 // Pair exchanges a pairing code for a new device in ONE transaction. The lock
@@ -200,7 +223,10 @@ type PairResult struct {
 // code is read without a lock, for a pass code the pass row is locked FOR
 // UPDATE, then the code row is locked and read again (a code deleted in the
 // meantime is ErrCodeNotFound). Two phones on the last place of a pass
-// serialize on the pass: one gets the device, the other ErrPassFull. Refused with ErrInvalidDevice (label, controller name or
+// serialize on the pass: one gets the device, the other ErrPassFull. A
+// replacing code (IssueReplacingPassCode) revokes the older devices of the
+// pass under that same lock, before the places are counted, and becomes an
+// ordinary code. Refused with ErrInvalidDevice (label, controller name or
 // platform wrong: a bad body, not counted as an attempt) and ErrCodeNotFound
 // (unknown, wrong shape, used or expired organizer code, the person lost
 // scan.perform, pass revoked or ended, organization archived). The attempt
@@ -262,6 +288,7 @@ func Pair(ctx context.Context, db TxDB, p PairParams, now time.Time) (PairResult
 			OrgID: c.OrgID, Label: label, Platform: p.Platform, CreatedAt: now,
 			AccessExpiresAt: now.Add(AccessTokenTTL), RefreshExpiresAt: now.Add(RefreshTokenTTL),
 		}
+		var replaced []uuid.UUID
 		d := Device{OrgID: c.OrgID, Label: label, Platform: p.Platform, PairConfirmed: true, State: StateActive}
 		switch {
 		case c.UserID != nil:
@@ -281,12 +308,24 @@ func Pair(ctx context.Context, db TxDB, p PairParams, now time.Time) (PairResult
 			if ps.RevokedAt != nil || windowEnded(ps.Kind, ps.ValidUntil, now) {
 				return ErrCodeNotFound
 			}
+			if c.ReplaceDevice {
+				replaced, err = q.RevokeScannerDevicesOfPass(ctx, ps.ID, now, nil, ReasonDeviceReplaced)
+				if err != nil {
+					return fmt.Errorf("scannerapp: replace devices: %w", err)
+				}
+				if err := q.ClearScannerPairingCodeReplace(ctx, c.ID); err != nil {
+					return fmt.Errorf("scannerapp: spend the replacement: %w", err)
+				}
+			}
 			n, err := q.CountLiveScannerDevicesOfPass(ctx, ps.ID)
 			if err != nil {
 				return fmt.Errorf("scannerapp: count devices: %w", err)
 			}
 			if n >= int64(ps.MaxDevices) {
 				return ErrPassFull
+			}
+			if ps.ControllerName != nil {
+				controller = strings.TrimSpace(*ps.ControllerName)
 			}
 			ins.PassID, ins.ControllerName = c.PassID, controller
 			d.PassID, d.Kind, d.ControllerName = c.PassID, KindPass, controller
@@ -315,6 +354,7 @@ func Pair(ctx context.Context, db TxDB, p PairParams, now time.Time) (PairResult
 		res = PairResult{
 			Device: d, AccessToken: access, AccessExpiresAt: ins.AccessExpiresAt,
 			RefreshToken: refresh, RefreshExpiresAt: ins.RefreshExpiresAt,
+			ReplacedDevices: replaced,
 		}
 		return nil
 	})
@@ -379,13 +419,18 @@ func CheckPairLimit(ctx context.Context, db gen.DBTX, ipHash, codeHash string, n
 	return &TooManyAttemptsError{RetryAfter: wait}
 }
 
-// retryAfter is the time until the attempt made at oldest leaves the window,
-// rounded up to a whole second and at least one second.
+// retryAfter is leavesWindow for the window of the pairing attempts.
 func retryAfter(oldest *time.Time, now time.Time) time.Duration {
+	return leavesWindow(oldest, PairAttemptWindow, now)
+}
+
+// leavesWindow is the time until what happened at oldest leaves the window,
+// rounded up to a whole second and at least one second.
+func leavesWindow(oldest *time.Time, window time.Duration, now time.Time) time.Duration {
 	if oldest == nil {
 		return time.Second
 	}
-	d := oldest.Add(PairAttemptWindow).Sub(now)
+	d := oldest.Add(window).Sub(now)
 	if r := d % time.Second; r != 0 {
 		d += time.Second - r
 	}

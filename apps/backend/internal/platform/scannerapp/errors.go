@@ -26,6 +26,15 @@ var (
 	// ErrInvalidWindow: valid_until is not after valid_from, or a window was
 	// given for a demo pass.
 	ErrInvalidWindow = errors.New("scannerapp: invalid pass window")
+	// ErrStandingScope: dates, categories or sectors were given for a
+	// standing pass, which always checks every date of the organization.
+	ErrStandingScope = errors.New("scannerapp: a standing pass has no dates of its own")
+	// ErrInvalidPassCode: the code is not the live pairing code of the pass
+	// (SendPassEmail).
+	ErrInvalidPassCode = errors.New("scannerapp: not a live code of the pass")
+	// ErrEmailLimit: too many letters with a pairing link in the last hour;
+	// errors.As gives *EmailLimitError with the wait.
+	ErrEmailLimit = errors.New("scannerapp: too many letters with a pairing link")
 	// ErrMaxDevicesBelowAccepted: max_devices would be lower than the number
 	// of live devices of the pass.
 	ErrMaxDevicesBelowAccepted = errors.New("scannerapp: max_devices below the accepted devices")
@@ -50,6 +59,8 @@ const (
 	ReasonPassEnded         = "pass_ended"
 	ReasonSelfUnpaired      = "self_unpaired"
 	ReasonRevokedByUser     = "revoked_by_user"
+	// ReasonDeviceReplaced: another phone was paired with a replacing code.
+	ReasonDeviceReplaced = "device_replaced"
 )
 
 // RevokedError is a refresh refused because the device is revoked.

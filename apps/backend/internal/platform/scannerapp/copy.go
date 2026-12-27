@@ -52,8 +52,12 @@ const (
 	CopyPageTokenTTL = time.Hour
 	// CopyCursorTTL: a cursor older than this is refused ErrCopyStale.
 	CopyCursorTTL = 24 * time.Hour
+	// CopyLead: a pass device may download the copy of a date from this long
+	// before the entrance window: the start of a standard pass window, or for
+	// a standing pass the default window of the date (PassWindowBefore).
+	CopyLead = 24 * time.Hour
 	// CopyValidity: valid_until of a copy is this after the answer, and not
-	// later than the end of a standard pass window.
+	// later than the end of the pass window.
 	CopyValidity = 12 * time.Hour
 	// NamesEraseAfterEnd: names_erase_at is the end of the date plus this.
 	NamesEraseAfterEnd = 2 * time.Hour
@@ -213,8 +217,9 @@ type copyScope struct {
 	// namesAllowed is the right to names: an organizer device always, a
 	// pass with show_guest_names.
 	namesAllowed bool
-	// passUntil is the end of a standard pass window (nil for demo and
-	// organizer devices).
+	// passUntil is the end of the pass window (nil for a demo pass, a
+	// standing pass without an end and an organizer device). passFrom is the
+	// start of the entrance window on the date (CopyLead); nil: no limit.
 	passFrom    *time.Time
 	passUntil   *time.Time
 	fingerprint string
@@ -223,7 +228,7 @@ type copyScope struct {
 // loadDownloadScope applies the preparation window only to downloads.
 func loadDownloadScope(ctx context.Context, db gen.DBTX, d Device, sessionID uuid.UUID, now time.Time) (copyScope, error) {
 	sc, err := loadCopyScope(ctx, db, d, sessionID, now)
-	if err == nil && sc.passFrom != nil && now.Before(sc.passFrom.Add(-24*time.Hour)) {
+	if err == nil && sc.passFrom != nil && now.Before(sc.passFrom.Add(-CopyLead)) {
 		return copyScope{}, ErrSessionNotFound
 	}
 	return sc, err
@@ -260,9 +265,13 @@ func loadCopyScope(ctx context.Context, db gen.DBTX, d Device, sessionID uuid.UU
 			sc.tierIDs = p.TierIDs
 		}
 		sc.namesAllowed = p.ShowGuestNames
-		if p.Kind == PassKindStandard {
+		switch p.Kind {
+		case PassKindStandard:
 			sc.passUntil = p.ValidUntil
 			sc.passFrom = p.ValidFrom
+		case PassKindStanding:
+			sc.passUntil = p.ValidUntil
+			sc.passFrom = standingFrom(r.StartAt, r.DoorsOpenAt, p.ValidFrom)
 		}
 	}
 	if r.ScannerPrivacy {
@@ -277,6 +286,21 @@ func loadCopyScope(ctx context.Context, db gen.DBTX, d Device, sessionID uuid.UU
 		sc.fingerprint = sectorScopeFingerprint(sc.fingerprint, sectorVersion, currentVersion, sectorKeys)
 	}
 	return sc, nil
+}
+
+// standingFrom is the start of the entrance window of a standing pass on one
+// date: the default window of the date (doors, else the start, minus
+// PassWindowBefore), and never before the pass itself starts.
+func standingFrom(startAt time.Time, doorsOpenAt, validFrom *time.Time) *time.Time {
+	from := startAt
+	if doorsOpenAt != nil {
+		from = *doorsOpenAt
+	}
+	from = from.Add(-PassWindowBefore)
+	if validFrom != nil && validFrom.After(from) {
+		from = *validFrom
+	}
+	return &from
 }
 
 // validUntil is the end of the life of a copy answered at now.
@@ -304,8 +328,8 @@ func (s copyScope) session() CopySession {
 }
 
 // CopyValidUntil is valid_until of a copy answered at now: now +
-// CopyValidity, and not later than passUntil (the end of a standard pass
-// window; nil for a demo pass and an organizer device).
+// CopyValidity, and not later than passUntil (the end of the pass window; nil
+// for a demo pass, a standing pass without an end and an organizer device).
 func CopyValidUntil(now time.Time, passUntil *time.Time) time.Time {
 	v := now.Add(CopyValidity).UTC()
 	if passUntil != nil && passUntil.Before(v) {
