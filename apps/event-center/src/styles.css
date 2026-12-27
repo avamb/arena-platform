@@ -3591,3 +3591,74 @@ fieldset legend {
 .tr-cell {
   min-width: 0;
 }
+
+/* Door controllers (components/controllers). */
+.controllers,
+.controllers .cards,
+.controllers .card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.controller-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.controller {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 0.5rem;
+  margin-block-start: 0.5rem;
+}
+.controller:first-child {
+  border-block-start: 0;
+  padding-block-start: 0;
+  margin-block-start: 0;
+}
+.controller .actions {
+  margin-block: 0.5rem;
+}
+.controller-form,
+.controller-link form {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.controller-form input:not([type="checkbox"]),
+.controller-form select,
+.controller-link input[type="email"] {
+  width: 100%;
+}
+.controller-date {
+  display: grid;
+  gap: 0.35rem;
+}
+.controller-dates,
+.controller-replace {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.controller-categories {
+  margin-inline-start: 1.75rem;
+}
+.controller-categories summary {
+  padding-block: 0.6rem;
+  cursor: pointer;
+}
+.controller-link {
+  margin-block-end: 1rem;
+}
+.controller-link-url {
+  word-break: break-all;
+  user-select: all;
+}
+.controller-qr {
+  margin: 0;
+  text-align: center;
+}
+.controller-qr img {
+  max-width: 100%;
+  height: auto;
+  background: #fff;
+}
