@@ -1,91 +1,122 @@
 package eventbot
 
-// scanner_passes.go — the controller passes of the bot (spec 69, MA-12). On the
-// event card, Sales and orders has "Controllers": the passes of the event, one
-// card per pass, and a new pass in four steps (name, dates, phones, then the
-// link and its QR picture to forward). The rules (dates and categories of the
-// organization, the window, the phone limit, what a closed pass still does)
-// are arena-api's: the bot reads the answers and says the refusals in words.
+// scanner_passes.go — "Controllers" of the bot (spec 69, MA-12; spec 75,
+// section 6). One controller is one link for one phone, with a name. A one-off
+// controller checks the chosen dates, a permanent one every date of the
+// organization. The rules (dates, windows, the phone limit, what a closed pass
+// still does) are arena-api's: the bot reads the answers and says the refusals
+// in words.
 //
-// The wizard keeps ONE bot_dialogs row of kind "scanner_pass". Presses are
-// "sp:<kind>:<arg>". A press that names a pass or a phone carries that one
-// UUID and works after the dialog ran out:
+// The dialog keeps ONE bot_dialogs row of kind "scanner_pass". Presses are
+// "sp:<kind>:<arg>". A press that names an event, a date, a pass or a phone
+// carries that one UUID and works after the dialog ran out.
 //
-//	sp:l:<event>      the passes of the event      sp:n:<event>  a new pass
-//	sp:x:<event>      cancel the wizard            sp:t:<i>      a date on or off
-//	sp:nx             dates done, ask for phones   sp:d:<n>      phones, makes the pass
-//	sp:v:<pass>       the card                     sp:off:<pass> turn off
-//	sp:ln:<pass>      a new link                   sp:ex:<pass>:<hours>  extend the window
-//	sp:dv:<pass>      the phones of the pass       sp:rv:<device> remove a phone
-//	sp:me             "Control app" screen         sp:pc  link and QR for my phone
-//	sp:md             my devices (scanner_app_devices.go)
+// The lists (this file):
 //
-// The entrance limit of a pass (categories or sectors) has its own presses,
-// listed in scanner_pass_scope.go.
+//	sp:h                controllers of the organization   sp:st  permanent ones
+//	sp:s:<session>      one date                          sp:l:<event>  one event
+//	sp:hide|askshow|show:<event>  visitors' names in the scanner of the event
+//
+// Adding, sending and e-mail (scanner_pass_add.go):
+//
+//	sp:add              what for                          sp:pick  which event
+//	sp:n:<event>        one-off or permanent              sp:a:<session>  the same for a date
+//	sp:ne:<event> sp:nd:<session> sp:ns  ask the name     sp:u:<1|3|12|d|0>  the term
+//	sp:cd:<calendar>    the calendar of the term          sp:snd:<pass>  send
+//	sp:ln:<pass>        a new link                        sp:lk|lr:<pass>  keep or replace the phone
+//	sp:em:<pass>        send by e-mail
+//
+// One controller (scanner_pass_card.go):
+//
+//	sp:v:<pass>         the screen                        sp:cfg:<pass>  settings
+//	sp:off:<pass>       turn off (sp:offyes)              sp:ex:<pass>:<hours>  extend
+//	sp:tm:<pass>        the term of a permanent one       sp:gn:<pass>:<0|1>  guest names
+//	sp:dt:<pass>        the dates (sp:t:<i>, sp:ds)       sp:en:<pass>  the entrance (scanner_pass_scope.go)
+//	sp:dv:<pass>        the phones                        sp:rv:<device>  remove a phone
+//
+// The person's own phone (scanner_app_devices.go): sp:me, sp:pc, sp:md.
+//
+// The buttons of a reminder name the organization, since the person may be
+// working in another one: sp:rh, sp:ra, sp:rp (the Callback functions below).
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"log/slog"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
-	tgbot "github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 	"github.com/google/uuid"
 )
 
 const scannerPassDialogKind = "scanner_pass"
 
-// The wizard's steps.
+// The dialog's steps. spStepName, spStepTermDate and spStepEmail take typed
+// text.
 const (
-	spStepLabel   = "label"   // waits for the typed name
-	spStepDates   = "dates"   // the dates are on screen
-	spStepDevices = "devices" // the phone count is on screen
+	spStepName     = "name"     // waits for the typed name of a new controller
+	spStepTerm     = "term"     // the term of a permanent controller is asked
+	spStepTermDate = "termdate" // the calendar of the term
+	spStepBusy     = "busy"     // the controller is being made: a second press does nothing
+	spStepReady    = "ready"    // the link is held, to be sent
+	spStepEmail    = "email"    // waits for the address
+	spStepDates    = "dates"    // the dates of an existing pass are being changed
 )
 
 const (
-	spMaxLabelRunes = 80 // scanner_passes.label, as the API
-	spMaxDates      = 20 // dates offered as switches, soonest first
-	spListMax       = 10 // passes shown in the list
+	spMaxNameRunes = 80 // scanner_passes.controller_name, as the API
+	spMaxDates     = 50 // dates of one event a controller is added for
+	spListMax      = 10 // passes shown on the screen of an event
+	spListDates    = 20 // date buttons on the controllers screen
 )
 
-// spDeviceChoices are the phone-count buttons.
-var spDeviceChoices = []int{1, 2, 3, 5, 10}
-
-// spExtendHours are the "extend" buttons.
+// spExtendHours are the "extend" buttons of a one-off controller.
 var spExtendHours = []int{2, 6}
 
 var scannerPassKeys = []string{
 	"bot.scan.ctrl_btn", "bot.scan.app_btn",
-	"bot.scan.list_head", "bot.scan.list_empty", "bot.scan.list_more", "bot.scan.new_btn", "bot.scan.list_btn",
-	"bot.scan.cancel_btn", "bot.scan.next_btn",
-	"bot.scan.label_q", "bot.scan.err_label_empty", "bot.scan.err_label_long",
-	"bot.scan.dates_q", "bot.scan.dates_none", "bot.scan.err_dates_none", "bot.scan.devices_q",
+	"bot.scan.home_text", "bot.scan.home_none", "bot.scan.date_btn", "bot.scan.standing_btn", "bot.scan.new_btn", "bot.scan.pair_btn", "bot.scan.list_btn",
+	"bot.scan.standing_text", "bot.scan.standing_none",
+	"bot.scan.date_text", "bot.scan.date_none", "bot.scan.date_gone", "bot.scan.date_standing", "bot.scan.new_date_btn",
+	"bot.scan.list_head", "bot.scan.list_empty", "bot.scan.list_more", "bot.scan.list_date",
+	"bot.scan.ctl_line", "bot.scan.kind_once", "bot.scan.kind_standing", "bot.scan.phone_on", "bot.scan.phone_off", "bot.scan.phone_seen", "bot.scan.advice",
+	"bot.scan.cancel_btn",
+	"bot.scan.add_q", "bot.scan.add_event_btn", "bot.scan.kind_q", "bot.scan.kind_event_btn", "bot.scan.kind_date_btn", "bot.scan.kind_standing_btn",
+	"bot.scan.pick_q", "bot.scan.dates_none",
+	"bot.scan.name_q_event", "bot.scan.name_q_date", "bot.scan.name_q_standing", "bot.scan.name_all_dates",
+	"bot.scan.err_label_empty", "bot.scan.err_label_long",
+	"bot.scan.term_q", "bot.scan.term_1m", "bot.scan.term_3m", "bot.scan.term_1y", "bot.scan.term_date", "bot.scan.term_none",
+	"bot.scan.termdate_q",
+	"bot.scan.created", "bot.scan.link_text", "bot.scan.link_done", "bot.scan.share_text",
+	"bot.scan.send_btn", "bot.scan.send_tg_btn", "bot.scan.send_wa_btn", "bot.scan.send_mail_btn", "bot.scan.another_btn", "bot.scan.name_btn",
+	"bot.scan.link_btn", "bot.scan.link_q", "bot.scan.link_keep_btn", "bot.scan.link_replace_btn",
+	"bot.scan.email_q", "bot.scan.email_bad", "bot.scan.email_sent", "bot.scan.email_gone", "bot.scan.email_limit", "bot.scan.email_code",
 	"bot.scan.st_on", "bot.scan.st_off", "bot.scan.st_closed",
-	"bot.scan.line", "bot.scan.line_window", "bot.scan.line_phones", "bot.scan.line_dates",
+	"bot.scan.line", "bot.scan.line_window", "bot.scan.line_phones", "bot.scan.line_dates", "bot.scan.line_term", "bot.scan.line_noterm",
 	"bot.scan.note_off", "bot.scan.note_closed",
-	"bot.scan.off_btn", "bot.scan.link_btn", "bot.scan.ext_btn", "bot.scan.devs_btn", "bot.scan.back_card_btn",
-	"bot.scan.created", "bot.scan.link_text", "bot.scan.link_done", "bot.scan.off_done", "bot.scan.ext_done", "bot.scan.ext_none",
+	"bot.scan.off_btn", "bot.scan.cfg_btn", "bot.scan.devs_btn", "bot.scan.back_card_btn",
+	"bot.scan.confirm_off", "bot.scan.confirm_remove", "bot.scan.confirm_no", "bot.scan.confirm_yes", "bot.scan.off_done",
+	"bot.scan.cfg_text", "bot.scan.cfg_dates_btn", "bot.scan.cfg_dates", "bot.scan.cfg_entry", "bot.scan.cfg_ext", "bot.scan.cfg_noext", "bot.scan.cfg_term_btn", "bot.scan.cfg_term",
+	"bot.scan.cfg_names", "bot.scan.cfg_names_on_btn", "bot.scan.cfg_names_off_btn", "bot.scan.cfg_standing",
+	"bot.scan.ext2_btn", "bot.scan.ext6_btn", "bot.scan.ext_done", "bot.scan.ext_none", "bot.scan.saved",
+	"bot.scan.dates_q", "bot.scan.dates_save_btn", "bot.scan.err_dates_none", "bot.scan.err_dates_entry",
 	"bot.scan.devs_head", "bot.scan.devs_none", "bot.scan.dev_line", "bot.scan.dev_never", "bot.scan.dev_unnamed",
 	"bot.scan.dev_remove_btn", "bot.scan.dev_removed",
-	"bot.scan.confirm_off", "bot.scan.confirm_remove", "bot.scan.confirm_no", "bot.scan.confirm_yes",
 	"bot.scan.err_revoked", "bot.scan.err_window_ended", "bot.scan.err_window", "bot.scan.err_session", "bot.scan.err_membership",
 	"bot.scan.gone", "bot.scan.dev_gone",
-	"bot.scan.app_text", "bot.scan.app_pair_btn", "bot.scan.app_devs_btn", "bot.scan.app_code_text", "bot.scan.app_code_sent",
+	"bot.scan.app_text", "bot.scan.app_pair_btn", "bot.scan.app_devs_btn", "bot.scan.app_code_text", "bot.scan.app_code_sent", "bot.scan.pair_need_member",
 	"bot.scan.mydev_head", "bot.scan.mydev_none", "bot.scan.mydev_removed",
 }
 
 func init() { MessageKeys = append(MessageKeys, scannerPassKeys...) }
 
-// canScannerPasses reports whether the person may manage controller passes and
-// pair a phone (scanner_pass.manage and scan.perform): the owner, the manager
-// of the organization. A platform superadmin without such a membership sees
-// no button. The API still decides every call.
-func canScannerPasses(id *Identity) bool {
+// ─── who may ──────────────────────────────────────────────────────────────────
+
+// hasOwnScanRole reports whether the person's REAL membership in the current
+// organization is owner or manager: what pairing the own phone needs.
+func hasOwnScanRole(id *Identity) bool {
 	if id == nil || id.Current == nil {
 		return false
 	}
@@ -96,6 +127,44 @@ func canScannerPasses(id *Identity) bool {
 	return role == membershipRoleOwner || role == membershipRoleManager
 }
 
+// canScannerPasses reports whether the person sees the controllers
+// (scanner_pass.manage): the owner and the manager of the organization, and a
+// platform superadmin in any organization. The API still decides every call.
+func canScannerPasses(id *Identity) bool {
+	if id == nil || id.Current == nil {
+		return false
+	}
+	return id.Superadmin || hasOwnScanRole(id)
+}
+
+// ─── the buttons of a reminder (spec 75, section 5) ───────────────────────────
+
+// A Telegram button carries at most 64 bytes, so the two UUIDs of a reminder
+// button are written as 22 characters each.
+func spShort(id uuid.UUID) string { return base64.RawURLEncoding.EncodeToString(id[:]) }
+
+func spParseShort(s string) (uuid.UUID, bool) {
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return uuid.Nil, false
+	}
+	id, err := uuid.FromBytes(raw)
+	return id, err == nil
+}
+
+// ControllersCallback opens the controllers screen of an organization.
+func ControllersCallback(orgID uuid.UUID) string { return "sp:rh:" + spShort(orgID) }
+
+// AddControllerCallback adds a controller for one date.
+func AddControllerCallback(orgID, sessionID uuid.UUID) string {
+	return "sp:ra:" + spShort(orgID) + ":" + spShort(sessionID)
+}
+
+// ConnectPhoneCallback makes the link of the person's own phone.
+func ConnectPhoneCallback(orgID uuid.UUID) string { return "sp:rp:" + spShort(orgID) }
+
+// ─── the dialog ───────────────────────────────────────────────────────────────
+
 // spSess is one date on offer; On is the switch.
 type spSess struct {
 	ID    uuid.UUID `json:"id"`
@@ -103,29 +172,43 @@ type spSess struct {
 	On    bool      `json:"on"`
 }
 
-// scannerPassDialog is the wizard's state.
+// scannerPassDialog is the dialog's state.
 type scannerPassDialog struct {
-	OrgID     uuid.UUID `json:"org_id"`
-	MsgID     int       `json:"msg_id,omitempty"`
-	EventID   uuid.UUID `json:"event_id"`
-	EventName string    `json:"event_name,omitempty"`
-	Label     string    `json:"label,omitempty"`
-	Sessions  []spSess  `json:"sessions,omitempty"`
-	// PassID is set while the entrance of an existing pass is being changed.
+	OrgID uuid.UUID `json:"org_id"`
+	MsgID int       `json:"msg_id,omitempty"`
+
+	// Who is being added, and for what: a permanent controller, a date
+	// (SessionID), or the upcoming dates of an event (EventID alone).
+	Standing   bool        `json:"standing,omitempty"`
+	EventID    uuid.UUID   `json:"event_id,omitempty"`
+	SessionID  uuid.UUID   `json:"session_id,omitempty"`
+	SessionIDs []uuid.UUID `json:"session_ids,omitempty"`
+	Subject    string      `json:"subject,omitempty"` // the event's name, or a date
+	AllDates   bool        `json:"all_dates,omitempty"`
+	Tz         string      `json:"tz,omitempty"`
+	Name       string      `json:"name,omitempty"`
+	Cal        *Draft      `json:"cal,omitempty"`
+
+	// The ready screen: the link held for sending.
+	Code string `json:"code,omitempty"`
+	Link string `json:"link,omitempty"`
+
+	// PassID is set on the ready screen and while a pass is being changed.
 	PassID   *uuid.UUID  `json:"pass_id,omitempty"`
+	Sessions []spSess    `json:"sessions,omitempty"` // the dates of the pass being changed
 	Entrance *spEntrance `json:"entrance,omitempty"`
 }
 
-func (b *Bot) loadScannerPassState(ctx context.Context, tg int64, orgID uuid.UUID) (st scannerPassDialog, step string, found, expired bool) {
-	step, found, expired, err := b.dialogs.Load(ctx, tg, scannerPassDialogKind, &st)
+func (b *Bot) loadScannerPassState(ctx context.Context, tg int64, orgID uuid.UUID) (st scannerPassDialog, step string, found bool) {
+	step, found, _, err := b.dialogs.Load(ctx, tg, scannerPassDialogKind, &st)
 	if err != nil {
 		b.logger.Error("eventbot: scanner pass dialog load failed", slog.Int64("telegram_user_id", tg), slog.String("error", err.Error()))
-		return scannerPassDialog{OrgID: orgID}, "", false, false
+		return scannerPassDialog{OrgID: orgID}, "", false
 	}
 	if !found || st.OrgID != orgID {
-		return scannerPassDialog{OrgID: orgID}, "", false, expired
+		return scannerPassDialog{OrgID: orgID}, "", false
 	}
-	return st, step, true, false
+	return st, step, true
 }
 
 func (b *Bot) saveScannerPassState(ctx context.Context, tg int64, st scannerPassDialog, step string) {
@@ -141,7 +224,29 @@ func (b *Bot) leaveScannerPass(ctx context.Context, tg int64) {
 	}
 }
 
-// spRows helps to write keyboards: one button per row.
+// spDialogMsg is the message a typed answer redraws.
+func spDialogMsg(st scannerPassDialog) *int {
+	if st.MsgID == 0 {
+		return nil
+	}
+	m := st.MsgID
+	return &m
+}
+
+// spEndTyping ends a question that waits for typed text. The link of a ready
+// screen stays, so it can still be sent.
+func (b *Bot) spEndTyping(ctx context.Context, tg int64, orgID uuid.UUID) {
+	st, step, found := b.loadScannerPassState(ctx, tg, orgID)
+	switch {
+	case !found || step == spStepReady:
+	case step == spStepEmail:
+		b.saveScannerPassState(ctx, tg, st, spStepReady)
+	default:
+		b.leaveScannerPass(ctx, tg)
+	}
+}
+
+// spBtn helps to write keyboards: one button per row.
 func spBtn(text, data string) []models.InlineKeyboardButton {
 	return []models.InlineKeyboardButton{{Text: text, CallbackData: data}}
 }
@@ -150,87 +255,236 @@ func (b *Bot) spHomeRow(loc string) []models.InlineKeyboardButton {
 	return spBtn(b.texts.T(loc, "bot.btn_home", nil), "home")
 }
 
+func (b *Bot) spBackRow(loc, data string) []models.InlineKeyboardButton {
+	return spBtn("« "+b.texts.T(loc, "bot.btn_back", nil), data)
+}
+
+func (b *Bot) spShow(ctx context.Context, chatID int64, editMsgID *int, text string, rows [][]models.InlineKeyboardButton) {
+	b.reply(ctx, chatID, editMsgID, clipMessage(text, maxMessageRunes), &models.InlineKeyboardMarkup{InlineKeyboard: rows})
+}
+
+func (b *Bot) spExpired(ctx context.Context, chatID int64, editMsgID *int, loc string) {
+	b.spShow(ctx, chatID, editMsgID, b.texts.T(loc, "bot.dialog_expired", nil), [][]models.InlineKeyboardButton{
+		spBtn(b.texts.T(loc, "bot.scan.ctrl_btn", nil), "sp:h"), b.spHomeRow(loc),
+	})
+}
+
+// spLock holds the lock of one person's presses and returns its release.
+func (b *Bot) spLock(tg int64) func() {
+	return b.spLocks.lock(uuid.NewSHA1(uuid.NameSpaceOID, []byte("sp:"+strconv.FormatInt(tg, 10))))
+}
+
 // ─── the press router ─────────────────────────────────────────────────────────
 
 // scannerPassCallback handles every "sp:<data>" press.
 func (b *Bot) scannerPassCallback(ctx context.Context, chatID int64, msgID int, from *models.User, data string) {
+	kind, arg, _ := strings.Cut(data, ":")
+	if kind == "rh" || kind == "ra" || kind == "rp" {
+		b.spReminderPress(ctx, chatID, msgID, from, kind, arg)
+		return
+	}
 	id, jwt, ok := b.ecIdentity(ctx, chatID, &msgID, from)
 	if !ok {
 		return
 	}
+	b.spRoute(ctx, chatID, msgID, from, id, jwt, data)
+}
+
+// spReminderPress handles a button of a reminder, which names its organization.
+func (b *Bot) spReminderPress(ctx context.Context, chatID int64, msgID int, from *models.User, kind, arg string) {
+	id, jwt, err := b.resolveIdentity(ctx, from.ID)
+	if err != nil {
+		b.replyIdentityError(ctx, chatID, from, err)
+		return
+	}
+	b.spReminder(ctx, chatID, msgID, from, id, jwt, kind, arg)
+}
+
+// spReminder moves the person to the organization of the reminder and opens
+// what its button says.
+func (b *Bot) spReminder(ctx context.Context, chatID int64, msgID int, from *models.User, id *Identity, jwt, kind, arg string) {
+	first, second, _ := strings.Cut(arg, ":")
+	orgID, ok := spParseShort(first)
+	if !ok {
+		return
+	}
+	data := "h"
+	switch kind {
+	case "rp":
+		data = "pc"
+	case "ra":
+		sessionID, ok := spParseShort(second)
+		if !ok {
+			return
+		}
+		data = "a:" + sessionID.String()
+	}
+	if id.Current == nil || id.Current.OrgID != orgID {
+		var found *Membership
+		for i := range id.Memberships {
+			if id.Memberships[i].OrgID == orgID {
+				found = &id.Memberships[i]
+				break
+			}
+		}
+		if found == nil {
+			b.spShow(ctx, chatID, &msgID, b.texts.T(id.Locale(), "bot.ec.no_rights", nil), [][]models.InlineKeyboardButton{b.spHomeRow(id.Locale())})
+			return
+		}
+		id.Current = found
+		if b.queries != nil {
+			if err := b.queries.SetBotTelegramLinkCurrentOrg(ctx, from.ID, &orgID); err != nil {
+				b.logger.Warn("eventbot: current organization not remembered", slog.Int64("telegram_user_id", from.ID), slog.String("error", err.Error()))
+			}
+			b.an.forget(from.ID)
+		}
+	}
+	b.spRoute(ctx, chatID, msgID, from, id, jwt, data)
+}
+
+// spRoute is a press of a resolved person.
+func (b *Bot) spRoute(ctx context.Context, chatID int64, msgID int, from *models.User, id *Identity, jwt, data string) {
 	loc := id.Locale()
+	e := &msgID
 	if !canScannerPasses(id) {
-		b.reply(ctx, chatID, &msgID, b.texts.T(loc, "bot.ec.no_rights", nil), &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{b.spHomeRow(loc)}})
+		b.spShow(ctx, chatID, e, b.texts.T(loc, "bot.ec.no_rights", nil), [][]models.InlineKeyboardButton{b.spHomeRow(loc)})
 		return
 	}
 	kind, arg, _ := strings.Cut(data, ":")
+	// The presses that read the dialog run one at a time: the second tap of a
+	// double tap waits and then finds the step already taken.
 	switch kind {
-	case "t", "nx", "d", "cg", "c", "ca", "sm", "cm", "ok", "bk":
-		b.spWizardPress(ctx, chatID, msgID, from, id, jwt, kind, arg)
+	case "u", "cd":
+		defer b.spLock(from.ID)()
+		b.spTermPress(ctx, chatID, msgID, from, id, jwt, kind, arg)
+		return
+	case "t", "ds":
+		defer b.spLock(from.ID)()
+		b.spDatesPress(ctx, chatID, msgID, from, id, jwt, kind, arg)
+		return
+	case "c", "ca", "sm", "cm", "ok":
+		defer b.spLock(from.ID)()
+		b.spEntrancePress(ctx, chatID, e, id, jwt, kind, arg)
+		return
+	case "snd", "em":
+		defer b.spLock(from.ID)()
+		if passID, err := uuid.Parse(arg); err == nil {
+			b.spSendPress(ctx, chatID, e, id, jwt, kind, passID)
+		}
 		return
 	}
 	// Every other press ends a question that waits for typed text.
-	b.leaveScannerPass(ctx, from.ID)
+	b.spEndTyping(ctx, from.ID, id.Current.OrgID)
+
+	argID, argErr := uuid.Parse(arg)
 	switch kind {
-	case "hide", "askshow", "show":
-		eventID, err := uuid.Parse(arg)
-		if err != nil {
-			return
-		}
-		if kind == "askshow" {
-			b.reply(ctx, chatID, &msgID, b.texts.T(loc, "bot.scan.privacy_confirm", nil), &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
-				spBtn(b.texts.T(loc, "bot.scan.privacy_show", nil), "sp:show:"+arg), b.spCancelRow(loc, eventID)}})
-			return
-		}
-		enabled := kind == "hide"
-		if _, err = b.arena.ScannerPrivacy(ctx, jwt, id.Current.OrgID, eventID, &enabled); err != nil {
-			b.spError(ctx, chatID, &msgID, id, err, "sp:l:"+arg)
-			return
-		}
-		b.spList(ctx, chatID, &msgID, id, jwt, eventID, "")
-	case "l", "n", "x":
-		eventID, err := uuid.Parse(arg)
-		if err != nil {
-			return
-		}
-		if kind == "n" {
-			b.spStart(ctx, chatID, &msgID, id, jwt, eventID)
-			return
-		}
-		b.spList(ctx, chatID, &msgID, id, jwt, eventID, "")
-	case "en":
-		if passID, err := uuid.Parse(arg); err == nil {
-			defer b.spLock(from.ID)()
-			b.spOpenEntrance(ctx, chatID, &msgID, id, jwt, passID, "")
-		}
-	case "v", "off", "offyes", "ln", "dv":
-		passID, err := uuid.Parse(arg)
-		if err != nil {
-			return
-		}
-		b.spPassPress(ctx, chatID, &msgID, id, jwt, kind, passID, 0)
+	case "h":
+		b.spHome(ctx, chatID, e, id, jwt, "")
+	case "st":
+		b.spStanding(ctx, chatID, e, id, jwt)
+	case "add":
+		b.spAddChoice(ctx, chatID, e, loc)
+	case "pick":
+		b.spPickEvent(ctx, chatID, e, id, jwt)
+	case "ns":
+		b.spStartStanding(ctx, chatID, e, id, jwt)
+	case "me":
+		b.spShowApp(ctx, chatID, e, id, "")
+	case "pc":
+		b.spPairMyPhone(ctx, chatID, e, id, jwt)
+	case "md":
+		b.spShowMyDevices(ctx, chatID, e, id, jwt, "")
 	case "ex":
 		pass, hours, _ := strings.Cut(arg, ":")
 		passID, err := uuid.Parse(pass)
 		h, herr := strconv.Atoi(hours)
-		if err != nil || herr != nil || (h != 2 && h != 6) {
+		if err != nil || herr != nil || (h != spExtendHours[0] && h != spExtendHours[1]) {
 			return
 		}
-		b.spPassPress(ctx, chatID, &msgID, id, jwt, kind, passID, h)
-	case "rv", "rvyes":
-		if deviceID, err := uuid.Parse(arg); err == nil {
-			b.spRemoveDevice(ctx, chatID, &msgID, id, jwt, deviceID, kind == "rvyes")
+		b.spExtend(ctx, chatID, e, id, jwt, passID, h)
+	case "gn":
+		pass, on, _ := strings.Cut(arg, ":")
+		if passID, err := uuid.Parse(pass); err == nil {
+			b.spGuestNames(ctx, chatID, e, id, jwt, passID, on == "1")
 		}
-	case "me":
-		b.spShowApp(ctx, chatID, &msgID, id, "")
-	case "pc":
-		b.spPairMyPhone(ctx, chatID, &msgID, id, jwt)
-	case "md":
-		b.spShowMyDevices(ctx, chatID, &msgID, id, jwt, "")
+	default:
+		if argErr != nil {
+			// A button of an older screen (a phone count, "Next").
+			if kind == "d" || kind == "nx" || kind == "cg" || kind == "bk" {
+				b.spExpired(ctx, chatID, e, loc)
+			}
+			return
+		}
+		b.spIDPress(ctx, chatID, msgID, from, id, jwt, kind, argID)
 	}
 }
 
-// ─── the list ─────────────────────────────────────────────────────────────────
+// spIDPress handles the presses that name one thing.
+func (b *Bot) spIDPress(ctx context.Context, chatID int64, msgID int, from *models.User, id *Identity, jwt, kind string, argID uuid.UUID) {
+	e := &msgID
+	switch kind {
+	case "l", "x":
+		b.spList(ctx, chatID, e, id, jwt, argID, "")
+	case "s":
+		b.spDateScreen(ctx, chatID, e, id, jwt, argID)
+	case "n":
+		b.spKindForEvent(ctx, chatID, e, id, jwt, argID)
+	case "a":
+		b.spKindForDate(ctx, chatID, e, id, jwt, argID)
+	case "ne":
+		b.spStartEvent(ctx, chatID, e, id, jwt, argID)
+	case "nd":
+		b.spStartDate(ctx, chatID, e, id, jwt, argID)
+	case "v":
+		b.spShowCard(ctx, chatID, e, id, jwt, argID, "")
+	case "cfg":
+		b.spSettings(ctx, chatID, e, id, jwt, argID, "")
+	case "off":
+		loc := id.Locale()
+		b.spConfirmChange(ctx, chatID, e, loc, "bot.scan.confirm_off", "sp:offyes:"+argID.String(), "sp:v:"+argID.String())
+	case "offyes":
+		b.spTurnOff(ctx, chatID, e, id, jwt, argID)
+	case "ln":
+		b.spNewLinkAsk(ctx, chatID, e, id, jwt, argID)
+	case "lk", "lr":
+		defer b.spLock(from.ID)()
+		b.spNewLink(ctx, chatID, e, id, jwt, argID, kind == "lr")
+	case "tm":
+		b.spTermOfPass(ctx, chatID, e, id, jwt, argID)
+	case "dt":
+		defer b.spLock(from.ID)()
+		b.spOpenDates(ctx, chatID, e, id, jwt, argID)
+	case "en":
+		defer b.spLock(from.ID)()
+		b.spOpenEntrance(ctx, chatID, e, id, jwt, argID, "")
+	case "dv":
+		b.spShowPassDevices(ctx, chatID, e, id, jwt, argID, "")
+	case "rv", "rvyes":
+		b.spRemoveDevice(ctx, chatID, e, id, jwt, argID, kind == "rvyes")
+	case "hide", "askshow", "show":
+		b.spPrivacy(ctx, chatID, e, id, jwt, kind, argID)
+	}
+}
+
+func (b *Bot) spPrivacy(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt, kind string, eventID uuid.UUID) {
+	loc := id.Locale()
+	arg := eventID.String()
+	if kind == "askshow" {
+		b.spShow(ctx, chatID, editMsgID, b.texts.T(loc, "bot.scan.privacy_confirm", nil), [][]models.InlineKeyboardButton{
+			spBtn(b.texts.T(loc, "bot.scan.privacy_show", nil), "sp:show:"+arg),
+			spBtn(b.texts.T(loc, "bot.scan.cancel_btn", nil), "sp:l:"+arg),
+		})
+		return
+	}
+	enabled := kind == "hide"
+	if _, err := b.arena.ScannerPrivacy(ctx, jwt, id.Current.OrgID, eventID, &enabled); err != nil {
+		b.spError(ctx, chatID, editMsgID, id, err, "sp:l:"+arg)
+		return
+	}
+	b.spList(ctx, chatID, editMsgID, id, jwt, eventID, "")
+}
+
+// ─── the lists ────────────────────────────────────────────────────────────────
 
 // spStatus is "on", "off" (turned off by a person) or "closed" (the window is over).
 func spStatus(p ScannerPass, now time.Time) string {
@@ -245,9 +499,167 @@ func spStatus(p ScannerPass, now time.Time) string {
 	return "on"
 }
 
-// spTimezone is the zone of the venue of the pass's first date, "" when it
+// spName is the controller's name; a pass made before spec 75 has a label only.
+func spName(p ScannerPass) string {
+	if p.ControllerName != nil && strings.TrimSpace(*p.ControllerName) != "" {
+		return *p.ControllerName
+	}
+	return p.Label
+}
+
+// spPhoneState says whether the controller's phone is connected and when it was
+// last heard of.
+func (b *Bot) spPhoneState(loc string, c ScannerController, tz string) string {
+	switch {
+	case c.PhonesConnected == 0:
+		return b.texts.T(loc, "bot.scan.phone_off", nil)
+	case c.LastSeenAt == nil:
+		return b.texts.T(loc, "bot.scan.phone_on", nil)
+	}
+	return b.texts.T(loc, "bot.scan.phone_seen", map[string]any{"When": FormatWhen(*c.LastSeenAt, tz)})
+}
+
+// spControllerLines writes one line for each controller and returns its buttons.
+func (b *Bot) spControllerLines(loc string, list []ScannerController, tz string) (string, [][]models.InlineKeyboardButton) {
+	var text strings.Builder
+	var rows [][]models.InlineKeyboardButton
+	for _, c := range list {
+		kind, mark := "bot.scan.kind_once", "👤 "
+		if c.Kind == spKindStanding {
+			kind, mark = "bot.scan.kind_standing", "⭐ "
+		}
+		text.WriteString("\n" + mark + b.texts.T(loc, "bot.scan.ctl_line", map[string]any{
+			"Name": Esc(c.Name), "Label": b.texts.T(loc, kind, nil), "State": b.spPhoneState(loc, c, tz),
+		}))
+		rows = append(rows, spBtn(mark+truncate(c.Name, 40), "sp:v:"+c.PassID.String()))
+	}
+	return text.String(), rows
+}
+
+// spHome is the controllers screen of the organization.
+func (b *Bot) spHome(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt, note string) {
+	loc := id.Locale()
+	ov, err := b.arena.ScannerOverview(ctx, jwt, id.Current.OrgID, nil)
+	if err != nil {
+		b.spError(ctx, chatID, editMsgID, id, err, "mn:door")
+		return
+	}
+	text := note + b.texts.T(loc, "bot.scan.home_text", nil)
+	var rows [][]models.InlineKeyboardButton
+	if len(ov.Sessions) == 0 {
+		text += "\n\n" + b.texts.T(loc, "bot.scan.home_none", nil)
+	}
+	for i, s := range ov.Sessions {
+		if i >= spListDates {
+			break
+		}
+		rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.date_btn", map[string]any{
+			"When": shortDayTime(s.StartAt, s.Timezone), "Name": truncate(s.EventName, 30), "N": s.PhonesConnected,
+		}), "sp:s:"+s.SessionID.String()))
+	}
+	rows = append(rows,
+		spBtn(b.texts.T(loc, "bot.scan.standing_btn", map[string]any{"N": len(ov.Standing)}), "sp:st"),
+		spBtn(b.texts.T(loc, "bot.scan.new_btn", nil), "sp:add"),
+		spBtn(b.texts.T(loc, "bot.scan.pair_btn", nil), "sp:pc"),
+		b.spBackRow(loc, "mn:door"), b.spHomeRow(loc))
+	b.spShow(ctx, chatID, editMsgID, text, rows)
+}
+
+// shortDayTime is "30.12 19:00" in the venue's zone.
+func shortDayTime(t time.Time, tz string) string {
+	full := FormatWhen(t, tz) // "02.01.2006 15:04", with " UTC" without a zone
+	if len(full) >= 16 {
+		return full[:5] + full[10:]
+	}
+	return full
+}
+
+func (b *Bot) spStanding(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string) {
+	loc := id.Locale()
+	ov, err := b.arena.ScannerOverview(ctx, jwt, id.Current.OrgID, nil)
+	if err != nil {
+		b.spError(ctx, chatID, editMsgID, id, err, "sp:h")
+		return
+	}
+	tz := ""
+	if len(ov.Sessions) > 0 {
+		tz = ov.Sessions[0].Timezone
+	}
+	text := b.texts.T(loc, "bot.scan.standing_text", nil)
+	lines, rows := b.spControllerLines(loc, ov.Standing, tz)
+	if len(ov.Standing) == 0 {
+		text += "\n\n" + b.texts.T(loc, "bot.scan.standing_none", nil)
+	} else {
+		text += "\n" + lines
+	}
+	rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.new_btn", nil), "sp:ns"), b.spBackRow(loc, "sp:h"), b.spHomeRow(loc))
+	b.spShow(ctx, chatID, editMsgID, text, rows)
+}
+
+// spFindDate finds an upcoming date in the overview.
+func spFindDate(ov ScannerOverview, sessionID uuid.UUID) (ScannerOverviewDate, bool) {
+	for _, s := range ov.Sessions {
+		if s.SessionID == sessionID {
+			return s, true
+		}
+	}
+	return ScannerOverviewDate{}, false
+}
+
+// spReadDate reads one upcoming date, answering the screen itself when it cannot.
+func (b *Bot) spReadDate(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, sessionID uuid.UUID) (ScannerOverviewDate, ScannerOverview, bool) {
+	loc := id.Locale()
+	ov, err := b.arena.ScannerOverview(ctx, jwt, id.Current.OrgID, nil)
+	if err != nil {
+		b.spError(ctx, chatID, editMsgID, id, err, "sp:h")
+		return ScannerOverviewDate{}, ov, false
+	}
+	d, found := spFindDate(ov, sessionID)
+	if !found {
+		b.spShow(ctx, chatID, editMsgID, b.texts.T(loc, "bot.scan.date_gone", nil), [][]models.InlineKeyboardButton{
+			b.spBackRow(loc, "sp:h"), b.spHomeRow(loc),
+		})
+		return ScannerOverviewDate{}, ov, false
+	}
+	return d, ov, true
+}
+
+func (b *Bot) spDateScreen(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, sessionID uuid.UUID) {
+	loc := id.Locale()
+	d, ov, ok := b.spReadDate(ctx, chatID, editMsgID, id, jwt, sessionID)
+	if !ok {
+		return
+	}
+	text := b.texts.T(loc, "bot.scan.date_text", map[string]any{
+		"Name": Esc(d.EventName), "When": FormatWhen(d.StartAt, d.Timezone), "Venue": Esc(d.VenueName),
+		"N": d.PhonesConnected, "Total": d.TicketsTotal,
+	})
+	lines, rows := b.spControllerLines(loc, d.Controllers, d.Timezone)
+	if len(d.Controllers) == 0 {
+		text += "\n\n" + b.texts.T(loc, "bot.scan.date_none", nil)
+	} else {
+		text += "\n" + lines
+	}
+	if len(ov.Standing) > 0 {
+		standing, standingRows := b.spControllerLines(loc, ov.Standing, d.Timezone)
+		text += "\n\n" + b.texts.T(loc, "bot.scan.date_standing", nil) + standing
+		rows = append(rows, standingRows...)
+	}
+	if d.PhonesConnected < 2 {
+		text += "\n\n" + b.texts.T(loc, "bot.scan.advice", nil)
+	}
+	rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.new_date_btn", nil), "sp:a:"+sessionID.String()),
+		b.spBackRow(loc, "sp:h"), b.spHomeRow(loc))
+	b.spShow(ctx, chatID, editMsgID, text, rows)
+}
+
+// spTimezone is the zone of the venue of the pass's first date, or of the
+// nearest date of the organization for a permanent controller; "" when it
 // cannot be read (the times are then shown in UTC and say so).
 func (b *Bot) spTimezone(ctx context.Context, jwt string, id *Identity, p ScannerPass) string {
+	if p.Kind == spKindStanding {
+		return b.spOrgTimezone(ctx, jwt, id)
+	}
 	if len(p.Sessions) == 0 {
 		return ""
 	}
@@ -256,6 +668,14 @@ func (b *Bot) spTimezone(ctx context.Context, jwt string, id *Identity, p Scanne
 		return ""
 	}
 	return *sum.Session.VenueTimezone
+}
+
+func (b *Bot) spOrgTimezone(ctx context.Context, jwt string, id *Identity) string {
+	ov, err := b.arena.ScannerOverview(ctx, jwt, id.Current.OrgID, nil)
+	if err != nil || len(ov.Sessions) == 0 {
+		return ""
+	}
+	return ov.Sessions[0].Timezone
 }
 
 // spWindow is the pass's window as "from to until" in the venue's zone, or ""
@@ -271,18 +691,7 @@ func (b *Bot) spStateText(loc, status string) string {
 	return b.texts.T(loc, "bot.scan.st_"+status, nil)
 }
 
-// spLine is one pass in the list and the head of its card.
-func (b *Bot) spLine(loc string, p ScannerPass, tz string, now time.Time) string {
-	var sb strings.Builder
-	sb.WriteString(b.texts.T(loc, "bot.scan.line", map[string]any{"Label": Esc(p.Label), "State": b.spStateText(loc, spStatus(p, now))}))
-	if w := b.spWindow(loc, p, tz); w != "" {
-		sb.WriteString("\n" + w)
-	}
-	sb.WriteString("\n" + b.texts.T(loc, "bot.scan.line_phones", map[string]any{"N": p.Accepted, "Total": p.MaxDevices}))
-	return sb.String()
-}
-
-// spList draws the passes of one event.
+// spList draws the controllers of one event.
 func (b *Bot) spList(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, eventID uuid.UUID, note string) {
 	loc := id.Locale()
 	orgID := id.Current.OrgID
@@ -296,27 +705,57 @@ func (b *Bot) spList(ctx context.Context, chatID int64, editMsgID *int, id *Iden
 		b.spError(ctx, chatID, editMsgID, id, err, "ec:o:"+eventID.String())
 		return
 	}
+	ov, err := b.arena.ScannerOverview(ctx, jwt, orgID, &eventID)
+	if err != nil {
+		b.spError(ctx, chatID, editMsgID, id, err, "ec:o:"+eventID.String())
+		return
+	}
 	now := time.Now()
 	text := note + b.texts.T(loc, "bot.scan.list_head", map[string]any{"Name": Esc(event.Name)})
-	var rows [][]models.InlineKeyboardButton
-	if len(passes) == 0 {
-		text += "\n\n" + b.texts.T(loc, "bot.scan.list_empty", nil)
+	tz, few := "", false
+	for _, d := range ov.Sessions {
+		tz = d.Timezone
+		few = few || d.PhonesConnected < 2
+		text += "\n" + b.texts.T(loc, "bot.scan.list_date", map[string]any{"When": FormatWhen(d.StartAt, d.Timezone), "N": d.PhonesConnected})
 	}
-	shown := passes
+	// The permanent controllers come from the overview; the list may carry them
+	// too, so they are not shown twice.
+	shown := make([]ScannerPass, 0, len(passes))
+	for _, p := range passes {
+		if p.Kind != spKindStanding {
+			shown = append(shown, p)
+		}
+	}
+	more := 0
 	if len(shown) > spListMax {
+		more = len(shown) - spListMax
 		shown = shown[:spListMax]
 	}
-	tz := ""
+	var rows [][]models.InlineKeyboardButton
+	if len(shown) == 0 && len(ov.Standing) == 0 {
+		text += "\n\n" + b.texts.T(loc, "bot.scan.list_empty", nil)
+	}
 	if len(shown) > 0 {
-		tz = b.spTimezone(ctx, jwt, id, shown[0])
+		text += "\n"
 	}
 	for _, p := range shown {
-		text += "\n\n" + b.spLine(loc, p, tz, now)
-		rows = append(rows, spBtn(truncate(p.Label, 40)+" · "+b.spStateText(loc, spStatus(p, now)), "sp:v:"+p.Id.String()))
+		status := b.spStateText(loc, spStatus(p, now))
+		text += "\n👤 " + b.texts.T(loc, "bot.scan.line", map[string]any{"Label": Esc(spName(p)), "State": status}) +
+			" · " + b.texts.T(loc, "bot.scan.line_phones", map[string]any{"N": p.Accepted, "Total": p.MaxDevices})
+		rows = append(rows, spBtn(truncate(spName(p), 40)+" · "+status, "sp:v:"+p.Id.String()))
 	}
-	if len(passes) > len(shown) {
-		text += "\n\n" + b.texts.T(loc, "bot.scan.list_more", map[string]any{"Count": len(passes) - len(shown)})
+	if len(ov.Standing) > 0 {
+		lines, standingRows := b.spControllerLines(loc, ov.Standing, tz)
+		text += "\n" + lines
+		rows = append(rows, standingRows...)
 	}
+	if more > 0 {
+		text += "\n\n" + b.texts.T(loc, "bot.scan.list_more", map[string]any{"Count": more})
+	}
+	if few {
+		text += "\n\n" + b.texts.T(loc, "bot.scan.advice", nil)
+	}
+	rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.new_btn", nil), "sp:n:"+eventID.String()))
 	text += "\n\n🔒 " + b.texts.T(loc, "bot.scan.privacy_title", nil) + "\n"
 	if hidden, privacyErr := b.arena.ScannerPrivacy(ctx, jwt, orgID, eventID, nil); privacyErr != nil {
 		text += b.texts.T(loc, "bot.scan.privacy_error", nil)
@@ -328,533 +767,8 @@ func (b *Bot) spList(ctx context.Context, chatID int64, editMsgID *int, id *Iden
 		text += b.texts.T(loc, "bot.scan.privacy_off", nil)
 		rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.privacy_hide", nil), "sp:hide:"+eventID.String()))
 	}
-	rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.new_btn", nil), "sp:n:"+eventID.String()))
 	rows = append(rows, b.cardBackRows(loc, eventID)...)
-	b.reply(ctx, chatID, editMsgID, text, &models.InlineKeyboardMarkup{InlineKeyboard: rows})
-}
-
-// ─── the wizard ───────────────────────────────────────────────────────────────
-
-// spStart opens the wizard: it reads the coming dates of the event and asks
-// for the name.
-func (b *Bot) spStart(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, eventID uuid.UUID) {
-	loc := id.Locale()
-	orgID := id.Current.OrgID
-	event, err := b.cardEvent(ctx, jwt, orgID, eventID)
-	if err != nil {
-		b.ecError(ctx, chatID, editMsgID, id, err, "home")
-		return
-	}
-	sessions, err := b.arena.ListSessions(ctx, jwt, orgID, eventID)
-	if err != nil {
-		b.ecError(ctx, chatID, editMsgID, id, err, "ec:o:"+eventID.String())
-		return
-	}
-	now := time.Now()
-	var coming []spSess
-	var first *uuid.UUID
-	var whenOf []time.Time
-	for _, s := range sessions {
-		if s.SalesMode == "external" || string(s.Status) == "cancelled" || !s.EndAt.After(now) || len(coming) >= spMaxDates {
-			continue
-		}
-		sid := s.Id
-		if first == nil {
-			first = &sid
-		}
-		coming = append(coming, spSess{ID: sid, On: true})
-		whenOf = append(whenOf, s.StartAt)
-	}
-	if len(coming) == 0 {
-		b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.scan.dates_none", map[string]any{"Name": Esc(event.Name)}),
-			&models.InlineKeyboardMarkup{InlineKeyboard: b.spBackToList(loc, eventID)})
-		return
-	}
-	tz := ""
-	if sum, err := b.arena.SessionSummary(ctx, jwt, orgID, *first); err == nil && sum.Session.VenueTimezone != nil {
-		tz = *sum.Session.VenueTimezone
-	}
-	for i := range coming {
-		coming[i].Label = FormatWhen(whenOf[i], tz)
-	}
-	st := scannerPassDialog{OrgID: orgID, EventID: eventID, EventName: event.Name, Sessions: coming}
-	b.spAskLabel(ctx, chatID, editMsgID, id, st, "")
-}
-
-func (b *Bot) spBackToList(loc string, eventID uuid.UUID) [][]models.InlineKeyboardButton {
-	return [][]models.InlineKeyboardButton{
-		spBtn("« "+b.texts.T(loc, "bot.btn_back", nil), "sp:l:"+eventID.String()),
-		b.spHomeRow(loc),
-	}
-}
-
-func (b *Bot) spCancelRow(loc string, eventID uuid.UUID) []models.InlineKeyboardButton {
-	return spBtn(b.texts.T(loc, "bot.scan.cancel_btn", nil), "sp:x:"+eventID.String())
-}
-
-func (b *Bot) spAskLabel(ctx context.Context, chatID int64, editMsgID *int, id *Identity, st scannerPassDialog, prefix string) {
-	loc := id.Locale()
-	if editMsgID != nil {
-		st.MsgID = *editMsgID
-	}
-	b.saveScannerPassState(ctx, id.Link.TelegramUserID, st, spStepLabel)
-	b.reply(ctx, chatID, editMsgID, prefix+b.texts.T(loc, "bot.scan.label_q", map[string]any{"Name": Esc(st.EventName)}),
-		&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{b.spCancelRow(loc, st.EventID)}})
-}
-
-// parseScannerPassLabel reads the typed name; the second result is the key of
-// the reason when it is refused.
-func parseScannerPassLabel(raw string) (string, string) {
-	s := strings.Join(strings.Fields(raw), " ")
-	if s == "" {
-		return "", "bot.scan.err_label_empty"
-	}
-	if utf8.RuneCountInString(s) > spMaxLabelRunes {
-		return "", "bot.scan.err_label_long"
-	}
-	return s, ""
-}
-
-// scannerPassText takes the typed name and reports whether it was taken.
-func (b *Bot) scannerPassText(ctx context.Context, chatID int64, from *models.User, text string) bool {
-	var st scannerPassDialog
-	step, found, expired, err := b.dialogs.Load(ctx, from.ID, scannerPassDialogKind, &st)
-	if err != nil {
-		b.logger.Error("eventbot: scanner pass dialog load failed", slog.Int64("telegram_user_id", from.ID), slog.String("error", err.Error()))
-		return false
-	}
-	if expired {
-		if step != spStepLabel {
-			return false
-		}
-		loc := NormalizeLocale(from.LanguageCode)
-		if id, _, err := b.resolveIdentity(ctx, from.ID); err == nil {
-			loc = id.Locale()
-		}
-		b.send(ctx, chatID, b.texts.T(loc, "bot.dialog_expired", nil), &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{b.spHomeRow(loc)}})
-		return true
-	}
-	if !found || step != spStepLabel {
-		return false
-	}
-	id, _, err := b.resolveIdentity(ctx, from.ID)
-	if err != nil || id.Current == nil || id.Current.OrgID != st.OrgID || !canScannerPasses(id) {
-		b.leaveScannerPass(ctx, from.ID)
-		return false
-	}
-	loc := id.Locale()
-	var edit *int
-	if st.MsgID != 0 {
-		m := st.MsgID
-		edit = &m
-	}
-	label, errKey := parseScannerPassLabel(text)
-	if errKey != "" {
-		b.spAskLabel(ctx, chatID, edit, id, st, b.texts.T(loc, errKey, nil)+"\n\n")
-		return true
-	}
-	st.Label = label
-	b.spRenderDates(ctx, chatID, edit, id, st, "")
-	return true
-}
-
-func (b *Bot) spRenderDates(ctx context.Context, chatID int64, editMsgID *int, id *Identity, st scannerPassDialog, note string) {
-	loc := id.Locale()
-	if editMsgID != nil {
-		st.MsgID = *editMsgID
-	}
-	b.saveScannerPassState(ctx, id.Link.TelegramUserID, st, spStepDates)
-	on := 0
-	var rows [][]models.InlineKeyboardButton
-	for i, s := range st.Sessions {
-		mark := "⬜ "
-		if s.On {
-			mark = "✅ "
-			on++
-		}
-		rows = append(rows, spBtn(mark+s.Label, "sp:t:"+strconv.Itoa(i)))
-	}
-	rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.next_btn", nil), "sp:nx"), b.spCancelRow(loc, st.EventID))
-	b.reply(ctx, chatID, editMsgID, note+b.texts.T(loc, "bot.scan.dates_q", map[string]any{"Label": Esc(st.Label), "Count": on}), &models.InlineKeyboardMarkup{InlineKeyboard: rows})
-}
-
-// spLock holds the lock of one person's wizard and returns its release.
-func (b *Bot) spLock(tg int64) func() {
-	return b.spLocks.lock(uuid.NewSHA1(uuid.NameSpaceOID, []byte("sp:"+strconv.FormatInt(tg, 10))))
-}
-
-// spWizardPress handles the presses that need the wizard's state.
-func (b *Bot) spWizardPress(ctx context.Context, chatID int64, msgID int, from *models.User, id *Identity, jwt, kind, arg string) {
-	loc := id.Locale()
-	// One press of the wizard at a time per person: the second tap of a double
-	// tap waits, then finds the dialog deleted by spCreate and says it ended.
-	defer b.spLock(from.ID)()
-	st, step, found, _ := b.loadScannerPassState(ctx, from.ID, id.Current.OrgID)
-	entrancePress := kind == "c" || kind == "ca" || kind == "sm" || kind == "cm" || kind == "ok"
-	// The dialog of an existing pass takes only the presses of its one screen.
-	if !found || step == spStepLabel || (st.PassID != nil && !entrancePress) {
-		// The wizard ran out (or was ended by another screen): say so, rather than
-		// act on a press of rows that may be stale.
-		b.reply(ctx, chatID, &msgID, b.texts.T(loc, "bot.dialog_expired", nil), &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{b.spHomeRow(loc)}})
-		return
-	}
-	e := &msgID
-	switch kind {
-	case "t":
-		if i, err := strconv.Atoi(arg); err == nil && i >= 0 && i < len(st.Sessions) {
-			st.Sessions[i].On = !st.Sessions[i].On
-		}
-		b.spRenderDates(ctx, chatID, e, id, st, "")
-	case "nx":
-		for _, s := range st.Sessions {
-			if s.On {
-				ent, err := b.spNewEntrance(ctx, jwt, id, st)
-				if err != nil {
-					b.spError(ctx, chatID, e, id, err, "sp:l:"+st.EventID.String())
-					return
-				}
-				st.Entrance = ent
-				b.spToPhones(ctx, chatID, e, id, st)
-				return
-			}
-		}
-		b.spRenderDates(ctx, chatID, e, id, st, b.texts.T(loc, "bot.scan.err_dates_none", nil)+"\n\n")
-	case "cg", "c", "ca", "sm", "cm", "ok", "bk":
-		wanted := spStepEntrance
-		if kind == "cg" {
-			wanted = spStepDevices
-		}
-		if step != wanted || st.Entrance == nil {
-			b.spRenderDates(ctx, chatID, e, id, st, "")
-			return
-		}
-		b.spEntrancePress(ctx, chatID, e, id, jwt, st, kind, arg)
-	case "d":
-		n, err := strconv.Atoi(arg)
-		if err != nil || step != spStepDevices || !spValidDeviceChoice(n) {
-			b.spRenderDates(ctx, chatID, e, id, st, "")
-			return
-		}
-		b.spCreate(ctx, chatID, e, id, jwt, st, n)
-	}
-}
-
-func spValidDeviceChoice(n int) bool {
-	for _, c := range spDeviceChoices {
-		if c == n {
-			return true
-		}
-	}
-	return false
-}
-
-// spCreate makes the pass, then answers with the link, the QR picture and the card.
-func (b *Bot) spCreate(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, st scannerPassDialog, devices int) {
-	loc := id.Locale()
-	var ids []uuid.UUID
-	for _, s := range st.Sessions {
-		if s.On {
-			ids = append(ids, s.ID)
-		}
-	}
-	if len(ids) == 0 {
-		b.spRenderDates(ctx, chatID, editMsgID, id, st, b.texts.T(loc, "bot.scan.err_dates_none", nil)+"\n\n")
-		return
-	}
-	// The dates of the entrance choice are the chosen ones: the phones screen
-	// is drawn only from a choice read for them (sp:nx).
-	var dates []spDate
-	var limit spLimit
-	if st.Entrance != nil {
-		dates, limit = st.Entrance.Dates, st.Entrance.Limit
-	}
-	if len(limit.Names) == 0 {
-		dates = make([]spDate, 0, len(ids))
-		for _, sid := range ids {
-			dates = append(dates, spDate{ID: sid})
-		}
-	}
-	body, bad := spPassDatesBody(dates, limit)
-	var chosen, sent []string
-	for _, sid := range ids {
-		chosen = append(chosen, sid.String())
-	}
-	for _, d := range body {
-		sent = append(sent, d.SessionID.String())
-	}
-	if bad >= 0 || !spSameSet(chosen, sent) {
-		b.spRenderDates(ctx, chatID, editMsgID, id, st, b.texts.T(loc, "bot.scan.err_entry_again", nil)+"\n\n")
-		return
-	}
-	created, err := b.arena.CreateScannerPass(ctx, jwt, id.Current.OrgID, ScannerPassCreate{Label: st.Label, Sessions: body, MaxDevices: devices})
-	if err != nil {
-		b.leaveScannerPass(ctx, id.Link.TelegramUserID)
-		b.spError(ctx, chatID, editMsgID, id, err, "sp:l:"+st.EventID.String())
-		return
-	}
-	b.leaveScannerPass(ctx, id.Link.TelegramUserID)
-	tz := b.spTimezone(ctx, jwt, id, created.Pass)
-	linkText := b.texts.T(loc, "bot.scan.link_text", map[string]any{
-		"Label": Esc(created.Pass.Label), "URL": Esc(created.Pairing.Link), "Code": Esc(created.Pairing.Code), "N": created.Pass.MaxDevices,
-	})
-	prefix := b.texts.T(loc, "bot.scan.created", map[string]any{"Label": Esc(created.Pass.Label)}) + "\n\n"
-	if !b.spSendQR(ctx, chatID, created.Pairing.QrPng, "pass-"+created.Pairing.Code+".png", linkText) {
-		prefix = linkText + "\n\n"
-	}
-	b.reply(ctx, chatID, editMsgID, prefix+b.spCardText(loc, created.Pass, tz, b.spCardEntrance(ctx, jwt, id, created.Pass)), b.spCardKeyboard(loc, created.Pass))
-}
-
-// spSendQR sends the QR picture as a photo whose caption is the text to
-// forward. It reports whether the photo went out; without one (no picture, a
-// failed send) the caller shows the text itself.
-func (b *Bot) spSendQR(ctx context.Context, chatID int64, qr *string, filename, caption string) bool {
-	if qr == nil || *qr == "" {
-		return false
-	}
-	png, err := base64.StdEncoding.DecodeString(*qr)
-	if err != nil || len(png) == 0 {
-		b.logger.Warn("eventbot: scanner pairing qr not decoded")
-		return false
-	}
-	if _, err := b.tg.SendPhoto(ctx, &tgbot.SendPhotoParams{
-		ChatID:    chatID,
-		Photo:     &models.InputFileUpload{Filename: filename, Data: bytes.NewReader(png)},
-		Caption:   caption,
-		ParseMode: models.ParseModeHTML,
-	}); err != nil {
-		b.logger.Warn("eventbot: send scanner qr failed", slog.Int64("chat_id", chatID), slog.String("error", unwrapURLError(err).Error()))
-		return false
-	}
-	return true
-}
-
-// ─── the card ─────────────────────────────────────────────────────────────────
-
-func (b *Bot) spCardText(loc string, p ScannerPass, tz, entrance string) string {
-	now := time.Now()
-	status := spStatus(p, now)
-	text := b.spLine(loc, p, tz, now)
-	text += "\n" + b.texts.T(loc, "bot.scan.line_dates", map[string]any{"Count": len(p.Sessions)})
-	text += "\n" + entrance
-	switch status {
-	case "off":
-		text += "\n\n" + b.texts.T(loc, "bot.scan.note_off", nil)
-	case "closed":
-		text += "\n\n" + b.texts.T(loc, "bot.scan.note_closed", nil)
-	}
-	return text
-}
-
-// spPassEvent is the event the pass's first date belongs to: where the card goes back to.
-func spPassEvent(p ScannerPass) (uuid.UUID, bool) {
-	if len(p.Sessions) == 0 {
-		return uuid.Nil, false
-	}
-	return p.Sessions[0].EventId, true
-}
-
-func (b *Bot) spCardKeyboard(loc string, p ScannerPass) *models.InlineKeyboardMarkup {
-	pid := p.Id.String()
-	status := spStatus(p, time.Now())
-	var rows [][]models.InlineKeyboardButton
-	var first []models.InlineKeyboardButton
-	if status != "off" {
-		first = append(first, models.InlineKeyboardButton{Text: b.texts.T(loc, "bot.scan.off_btn", nil), CallbackData: "sp:off:" + pid})
-	}
-	first = append(first, models.InlineKeyboardButton{Text: b.texts.T(loc, "bot.scan.link_btn", nil), CallbackData: "sp:ln:" + pid})
-	rows = append(rows, first)
-	if p.ValidUntil != nil && (status != "off" || !p.ValidUntil.After(time.Now())) {
-		var ext []models.InlineKeyboardButton
-		for _, h := range spExtendHours {
-			ext = append(ext, models.InlineKeyboardButton{
-				Text: b.texts.T(loc, "bot.scan.ext_btn", map[string]any{"Hours": h}), CallbackData: "sp:ex:" + pid + ":" + strconv.Itoa(h),
-			})
-		}
-		rows = append(rows, ext)
-	}
-	if status != "off" {
-		rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.entry_btn", nil), "sp:en:"+pid))
-	}
-	rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.devs_btn", map[string]any{"N": p.Accepted}), "sp:dv:"+pid))
-	if ev, ok := spPassEvent(p); ok {
-		rows = append(rows, spBtn("« "+b.texts.T(loc, "bot.scan.list_btn", nil), "sp:l:"+ev.String()))
-	}
-	rows = append(rows, b.spHomeRow(loc))
-	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
-}
-
-// spShowCard reads the pass afresh and draws its card.
-func (b *Bot) spShowCard(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, passID uuid.UUID, note string) {
-	pass, err := b.arena.GetScannerPass(ctx, jwt, id.Current.OrgID, passID)
-	if err != nil {
-		b.spError(ctx, chatID, editMsgID, id, err, "home")
-		return
-	}
-	b.spReplyCard(ctx, chatID, editMsgID, id, jwt, pass, note)
-}
-
-func (b *Bot) spReplyCard(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, pass ScannerPass, note string) {
-	loc := id.Locale()
-	tz := b.spTimezone(ctx, jwt, id, pass)
-	b.reply(ctx, chatID, editMsgID, note+b.spCardText(loc, pass, tz, b.spCardEntrance(ctx, jwt, id, pass)), b.spCardKeyboard(loc, pass))
-}
-
-// spPassPress handles the presses that name a pass.
-func (b *Bot) spPassPress(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt, kind string, passID uuid.UUID, hours int) {
-	loc := id.Locale()
-	orgID := id.Current.OrgID
-	switch kind {
-	case "v":
-		b.spShowCard(ctx, chatID, editMsgID, id, jwt, passID, "")
-	case "off":
-		b.spConfirmChange(ctx, chatID, editMsgID, loc, "bot.scan.confirm_off", "sp:offyes:"+passID.String(), "sp:v:"+passID.String())
-	case "offyes":
-		if err := b.arena.RevokeScannerPass(ctx, jwt, orgID, passID); err != nil {
-			b.spError(ctx, chatID, editMsgID, id, err, "home")
-			return
-		}
-		b.spShowCard(ctx, chatID, editMsgID, id, jwt, passID, b.texts.T(loc, "bot.scan.off_done", nil)+"\n\n")
-	case "ln":
-		link, err := b.arena.LinkScannerPass(ctx, jwt, orgID, passID)
-		if err != nil {
-			b.spError(ctx, chatID, editMsgID, id, err, "sp:v:"+passID.String())
-			return
-		}
-		pass, err := b.arena.GetScannerPass(ctx, jwt, orgID, passID)
-		if err != nil {
-			b.spError(ctx, chatID, editMsgID, id, err, "home")
-			return
-		}
-		linkText := b.texts.T(loc, "bot.scan.link_text", map[string]any{
-			"Label": Esc(pass.Label), "URL": Esc(link.Link), "Code": Esc(link.Code), "N": pass.MaxDevices,
-		})
-		note := b.texts.T(loc, "bot.scan.link_done", nil) + "\n\n"
-		if !b.spSendQR(ctx, chatID, link.QrPng, "pass-"+link.Code+".png", linkText) {
-			note = linkText + "\n\n"
-		}
-		b.spReplyCard(ctx, chatID, editMsgID, id, jwt, pass, note)
-	case "ex":
-		pass, err := b.arena.GetScannerPass(ctx, jwt, orgID, passID)
-		if err != nil {
-			b.spError(ctx, chatID, editMsgID, id, err, "home")
-			return
-		}
-		if pass.ValidUntil == nil {
-			b.spReplyCard(ctx, chatID, editMsgID, id, jwt, pass, b.texts.T(loc, "bot.scan.ext_none", nil)+"\n\n")
-			return
-		}
-		base := *pass.ValidUntil
-		if now := time.Now(); base.Before(now) {
-			base = now
-		}
-		updated, err := b.arena.ExtendScannerPass(ctx, jwt, orgID, passID, base.Add(time.Duration(hours)*time.Hour))
-		if err != nil {
-			b.spError(ctx, chatID, editMsgID, id, err, "sp:v:"+passID.String())
-			return
-		}
-		tz := b.spTimezone(ctx, jwt, id, updated)
-		until := ""
-		if updated.ValidUntil != nil {
-			until = FormatWhen(*updated.ValidUntil, tz)
-		}
-		b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.scan.ext_done", map[string]any{"Until": until})+"\n\n"+b.spCardText(loc, updated, tz, b.spCardEntrance(ctx, jwt, id, updated)), b.spCardKeyboard(loc, updated))
-	case "dv":
-		b.spShowPassDevices(ctx, chatID, editMsgID, id, jwt, passID, "")
-	}
-}
-
-// ─── the phones of a pass ─────────────────────────────────────────────────────
-
-// spDeviceName is what a person calls a phone: the controller's name, else the
-// phone's own name, else its platform.
-func (b *Bot) spDeviceName(loc, controller, label, platform string) string {
-	for _, s := range []string{controller, label} {
-		if s = strings.TrimSpace(s); s != "" {
-			return s
-		}
-	}
-	if platform = strings.TrimSpace(platform); platform != "" {
-		return platform
-	}
-	return b.texts.T(loc, "bot.scan.dev_unnamed", nil)
-}
-
-func (b *Bot) spLastSeen(loc string, t *time.Time, tz string) string {
-	if t == nil {
-		return b.texts.T(loc, "bot.scan.dev_never", nil)
-	}
-	return FormatWhen(*t, tz)
-}
-
-func (b *Bot) spShowPassDevices(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, passID uuid.UUID, note string) {
-	loc := id.Locale()
-	pass, err := b.arena.GetScannerPass(ctx, jwt, id.Current.OrgID, passID)
-	if err != nil {
-		b.spError(ctx, chatID, editMsgID, id, err, "home")
-		return
-	}
-	tz := b.spTimezone(ctx, jwt, id, pass)
-	text := note + b.texts.T(loc, "bot.scan.devs_head", map[string]any{"Label": Esc(pass.Label), "N": len(pass.Devices), "Total": pass.MaxDevices})
-	var rows [][]models.InlineKeyboardButton
-	if len(pass.Devices) == 0 {
-		text += "\n\n" + b.texts.T(loc, "bot.scan.devs_none", nil)
-	}
-	for _, d := range pass.Devices {
-		name := b.spDeviceName(loc, d.ControllerName, d.Label, d.Platform)
-		text += "\n" + b.texts.T(loc, "bot.scan.dev_line", map[string]any{"Name": Esc(name), "When": b.spLastSeen(loc, d.LastSeenAt, tz)})
-		rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.dev_remove_btn", map[string]any{"Name": truncate(name, 30)}), "sp:rv:"+d.Id.String()))
-	}
-	rows = append(rows, spBtn("« "+b.texts.T(loc, "bot.scan.back_card_btn", nil), "sp:v:"+passID.String()), b.spHomeRow(loc))
-	b.reply(ctx, chatID, editMsgID, text, &models.InlineKeyboardMarkup{InlineKeyboard: rows})
-}
-
-func (b *Bot) spConfirmChange(ctx context.Context, chatID int64, editMsgID *int, loc, question, yes, back string) {
-	b.reply(ctx, chatID, editMsgID, b.texts.T(loc, question, nil), &models.InlineKeyboardMarkup{
-		InlineKeyboard: [][]models.InlineKeyboardButton{
-			spBtn(b.texts.T(loc, "bot.scan.confirm_no", nil), back),
-			spBtn(b.texts.T(loc, "bot.scan.confirm_yes", nil), yes),
-		},
-	})
-}
-
-// spRemoveDevice removes one phone and goes back to where the press came from:
-// the pass's phones, or the person's own.
-func (b *Bot) spRemoveDevice(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, deviceID uuid.UUID, confirmed bool) {
-	loc := id.Locale()
-	orgID := id.Current.OrgID
-	devices, err := b.arena.ListScannerDevices(ctx, jwt, orgID)
-	if err != nil {
-		b.spError(ctx, chatID, editMsgID, id, err, "home")
-		return
-	}
-	var passID *uuid.UUID
-	found := false
-	for _, d := range devices {
-		if d.Id == deviceID {
-			found, passID = true, d.PassId
-		}
-	}
-	if !found {
-		b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.scan.dev_gone", nil), &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{b.spHomeRow(loc)}})
-		return
-	}
-	if !confirmed {
-		back := "sp:md"
-		if passID != nil {
-			back = "sp:dv:" + passID.String()
-		}
-		b.spConfirmChange(ctx, chatID, editMsgID, loc, "bot.scan.confirm_remove", "sp:rvyes:"+deviceID.String(), back)
-		return
-	}
-	if err := b.arena.RevokeScannerDevice(ctx, jwt, orgID, deviceID); err != nil {
-		b.spError(ctx, chatID, editMsgID, id, err, "home")
-		return
-	}
-	if passID != nil {
-		b.spShowPassDevices(ctx, chatID, editMsgID, id, jwt, *passID, b.texts.T(loc, "bot.scan.dev_removed", nil)+"\n\n")
-		return
-	}
-	b.spShowMyDevices(ctx, chatID, editMsgID, id, jwt, b.texts.T(loc, "bot.scan.mydev_removed", nil)+"\n\n")
+	b.spShow(ctx, chatID, editMsgID, text, rows)
 }
 
 // ─── refusals ─────────────────────────────────────────────────────────────────
@@ -879,6 +793,10 @@ func (b *Bot) spError(ctx context.Context, chatID int64, editMsgID *int, id *Ide
 		key = "bot.scan.err_tier"
 	case "scanner_pass.invalid":
 		key = "bot.scan.err_invalid"
+	case "scanner_pass.invalid_code":
+		key = "bot.scan.email_code"
+	case "scanner_pass.email_limit":
+		key = "bot.scan.email_limit"
 	case "scanner.membership_required":
 		key = "bot.scan.err_membership"
 	case "scanner.device_not_found":
@@ -890,7 +808,7 @@ func (b *Bot) spError(ctx context.Context, chatID int64, editMsgID *int, id *Ide
 	}
 	rows := [][]models.InlineKeyboardButton{b.spHomeRow(loc)}
 	if back != "" && back != "home" {
-		rows = [][]models.InlineKeyboardButton{spBtn("« "+b.texts.T(loc, "bot.btn_back", nil), back), b.spHomeRow(loc)}
+		rows = [][]models.InlineKeyboardButton{b.spBackRow(loc, back), b.spHomeRow(loc)}
 	}
-	b.reply(ctx, chatID, editMsgID, b.texts.T(loc, key, nil), &models.InlineKeyboardMarkup{InlineKeyboard: rows})
+	b.spShow(ctx, chatID, editMsgID, b.texts.T(loc, key, nil), rows)
 }

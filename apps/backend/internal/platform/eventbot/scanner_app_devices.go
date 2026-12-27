@@ -37,6 +37,14 @@ func (b *Bot) spShowApp(ctx context.Context, chatID int64, editMsgID *int, id *I
 // with its QR picture.
 func (b *Bot) spPairMyPhone(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string) {
 	loc := id.Locale()
+	if !hasOwnScanRole(id) {
+		// The phone is the person's own: it needs a real membership. Say so
+		// rather than hide the button.
+		b.spShow(ctx, chatID, editMsgID, b.texts.T(loc, "bot.scan.pair_need_member", nil), [][]models.InlineKeyboardButton{
+			b.spBackRow(loc, "sp:h"), b.spHomeRow(loc),
+		})
+		return
+	}
 	link, err := b.arena.CreateScannerPairingCode(ctx, jwt, id.Current.OrgID)
 	if err != nil {
 		b.spError(ctx, chatID, editMsgID, id, err, "sp:me")

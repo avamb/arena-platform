@@ -8,12 +8,12 @@ package eventbot
 // the marked names is never sent at all: spPassDatesBody refuses the whole
 // choice and names the date.
 //
-// Presses, all of the "scanner_pass" dialog (spWizardPress):
+// It is changed on an existing pass only (a new controller checks every
+// category). Presses, all of the "scanner_pass" dialog:
 //
-//	sp:cg           open the choice from the phones screen
+//	sp:en:<pass>    open the choice
 //	sp:c:<i>        a name on or off              sp:ca   all categories
 //	sp:sm / sp:cm   by sectors / by categories    sp:ok   done
-//	sp:bk           back to the phones screen     sp:en:<pass>  change a pass
 
 import (
 	"context"
@@ -38,12 +38,12 @@ const (
 var scannerEntranceKeys = []string{
 	"bot.scan.entry_all", "bot.scan.entry_tiers", "bot.scan.entry_sectors", "bot.scan.entry_mixed",
 	"bot.scan.entry_nothing", "bot.scan.entry_limited", "bot.scan.entry_empty",
-	"bot.scan.entry_btn", "bot.scan.entry_limit_btn", "bot.scan.advice",
+	"bot.scan.entry_btn",
 	"bot.scan.entry_q_tiers", "bot.scan.entry_q_sectors",
 	"bot.scan.entry_all_btn", "bot.scan.entry_by_sectors_btn", "bot.scan.entry_by_tiers_btn", "bot.scan.entry_done_btn",
 	"bot.scan.entry_mixed_note", "bot.scan.entry_hidden_note", "bot.scan.entry_gone_note", "bot.scan.entry_saved",
 	"bot.scan.err_entry_date_tiers", "bot.scan.err_entry_date_sectors", "bot.scan.err_entry_pick",
-	"bot.scan.err_entry_again", "bot.scan.err_entry_changed", "bot.scan.err_tier", "bot.scan.err_invalid",
+	"bot.scan.err_entry_changed", "bot.scan.err_tier", "bot.scan.err_invalid",
 }
 
 func init() { MessageKeys = append(MessageKeys, scannerEntranceKeys...) }
@@ -81,7 +81,6 @@ type spLimit struct {
 type spEntrance struct {
 	Dates     []spDate `json:"dates"`
 	SectorsOK bool     `json:"sectors_ok,omitempty"`
-	Limit     spLimit  `json:"limit"` // what the new pass gets
 	Draft     spLimit  `json:"draft"` // the marks on the open screen
 	// MustPick: an empty screen must not become "every category" by "Done"
 	// alone; the person marks a name or presses "All categories".
@@ -89,7 +88,6 @@ type spEntrance struct {
 	Mixed    bool `json:"mixed,omitempty"`  // the dates have different limits
 	Hidden   bool `json:"hidden,omitempty"` // a stored sector limit cannot be shown
 	Gone     bool `json:"gone,omitempty"`   // the stored categories no longer exist
-	Taken    bool `json:"taken,omitempty"`  // another pass already covers a date
 }
 
 // spNames are the distinct names over the dates, in the order of first sight.
@@ -118,11 +116,6 @@ func spSectorChoice(enabled bool, dates []spDate) bool {
 		}
 	}
 	return len(spNames(dates, true)) >= 2
-}
-
-// spHasChoice reports whether limiting the entrance means anything.
-func spHasChoice(dates []spDate, sectorsOK bool) bool {
-	return sectorsOK || len(spNames(dates, false)) >= 2
 }
 
 // spRefs are the ids (or section keys) of the marked names on one date.
@@ -305,25 +298,6 @@ func spStored(dates []spDate, stored []openapi.ScannerAppPassSession, sectorsOK 
 	return l, len(l.Names) == 0, mixed, hidden
 }
 
-// spCovered reports whether a pass that is on already covers one of the dates.
-func spCovered(passes []ScannerPass, dates []spDate, now time.Time) bool {
-	chosen := map[uuid.UUID]bool{}
-	for _, d := range dates {
-		chosen[d.ID] = true
-	}
-	for _, p := range passes {
-		if spStatus(p, now) != "on" {
-			continue
-		}
-		for _, s := range p.Sessions {
-			if chosen[s.SessionId] {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // ─── reading ──────────────────────────────────────────────────────────────────
 
 // spReadDates reads the categories of each date and, when withSectors, the
@@ -422,41 +396,6 @@ func (b *Bot) spPassDates(ctx context.Context, jwt string, id *Identity, p Scann
 	return b.spReadDates(ctx, jwt, id.Current.OrgID, items, labels, true)
 }
 
-// spNewEntrance reads what the chosen dates of a new pass can be limited to.
-// The marks made before are carried over.
-func (b *Bot) spNewEntrance(ctx context.Context, jwt string, id *Identity, st scannerPassDialog) (*spEntrance, error) {
-	orgID := id.Current.OrgID
-	var ids []uuid.UUID
-	var labels []string
-	for _, s := range st.Sessions {
-		if s.On {
-			ids, labels = append(ids, s.ID), append(labels, s.Label)
-		}
-	}
-	items, err := b.spSessionItems(ctx, jwt, orgID, ids, []uuid.UUID{st.EventID})
-	if err != nil {
-		return nil, err
-	}
-	passes, enabled, err := b.arena.ScannerPassPage(ctx, jwt, orgID, &st.EventID)
-	if err != nil {
-		return nil, err
-	}
-	for _, s := range items {
-		if s.SeatingPlanVersionId == nil {
-			enabled = false
-		}
-	}
-	dates, err := b.spReadDates(ctx, jwt, orgID, items, labels, enabled)
-	if err != nil {
-		return nil, err
-	}
-	ent := &spEntrance{Dates: dates, SectorsOK: spSectorChoice(enabled, dates), Taken: spCovered(passes, dates, time.Now())}
-	if st.Entrance != nil {
-		ent.Limit = st.Entrance.Limit
-	}
-	return ent, nil
-}
-
 // ─── the texts ────────────────────────────────────────────────────────────────
 
 // spEntranceText is "Entrance: …" for the marks.
@@ -510,36 +449,6 @@ func (b *Bot) spDateRefusal(loc string, d spDate, sectors bool) string {
 
 // ─── the screens ──────────────────────────────────────────────────────────────
 
-// spRenderPhones draws the phone-count step with the entrance of the new pass.
-func (b *Bot) spRenderPhones(ctx context.Context, chatID int64, editMsgID *int, id *Identity, st scannerPassDialog) {
-	loc := id.Locale()
-	if editMsgID != nil {
-		st.MsgID = *editMsgID
-	}
-	b.saveScannerPassState(ctx, id.Link.TelegramUserID, st, spStepDevices)
-	var numbers []models.InlineKeyboardButton
-	for _, n := range spDeviceChoices {
-		numbers = append(numbers, models.InlineKeyboardButton{Text: strconv.Itoa(n), CallbackData: "sp:d:" + strconv.Itoa(n)})
-	}
-	text := b.texts.T(loc, "bot.scan.devices_q", nil)
-	rows := [][]models.InlineKeyboardButton{numbers}
-	// A limit that is set is always on screen, also when the dates chosen now
-	// give no other choice: no pass is made with a limit nobody sees.
-	if ent := st.Entrance; ent != nil && (len(ent.Limit.Names) > 0 || spHasChoice(ent.Dates, ent.SectorsOK)) {
-		text += "\n\n" + b.spEntranceText(loc, ent.Limit)
-		limit := spBtn(b.texts.T(loc, "bot.scan.entry_limit_btn", nil), "sp:cg")
-		if ent.Taken && len(ent.Limit.Names) == 0 {
-			// A second door without a limit: the advice, and the way there first.
-			text += "\n\n" + b.texts.T(loc, "bot.scan.advice", nil)
-			rows = [][]models.InlineKeyboardButton{limit, numbers}
-		} else {
-			rows = append(rows, limit)
-		}
-	}
-	rows = append(rows, spBtn("« "+b.texts.T(loc, "bot.btn_back", nil), "sp:t:-1"), b.spCancelRow(loc, st.EventID))
-	b.reply(ctx, chatID, editMsgID, text, &models.InlineKeyboardMarkup{InlineKeyboard: rows})
-}
-
 // spRenderEntrance draws the choice of categories or sectors.
 func (b *Bot) spRenderEntrance(ctx context.Context, chatID int64, editMsgID *int, id *Identity, st scannerPassDialog, note string) {
 	loc := id.Locale()
@@ -552,16 +461,14 @@ func (b *Bot) spRenderEntrance(ctx context.Context, chatID int64, editMsgID *int
 	if ent.Draft.Sectors {
 		key = "bot.scan.entry_q_sectors"
 	}
-	text := note + b.texts.T(loc, key, map[string]any{"Label": Esc(st.Label)})
-	if st.PassID != nil {
-		switch {
-		case ent.Hidden:
-			text += "\n\n" + b.texts.T(loc, "bot.scan.entry_hidden_note", nil)
-		case ent.Mixed:
-			text += "\n\n" + b.texts.T(loc, "bot.scan.entry_mixed_note", nil)
-		case ent.Gone:
-			text += "\n\n" + b.texts.T(loc, "bot.scan.entry_gone_note", nil)
-		}
+	text := note + b.texts.T(loc, key, map[string]any{"Label": Esc(st.Name)})
+	switch {
+	case ent.Hidden:
+		text += "\n\n" + b.texts.T(loc, "bot.scan.entry_hidden_note", nil)
+	case ent.Mixed:
+		text += "\n\n" + b.texts.T(loc, "bot.scan.entry_mixed_note", nil)
+	case ent.Gone:
+		text += "\n\n" + b.texts.T(loc, "bot.scan.entry_gone_note", nil)
 	}
 	if ent.MustPick && len(ent.Draft.Names) == 0 {
 		text += "\n\n" + b.texts.T(loc, "bot.scan.entry_empty", nil)
@@ -591,53 +498,24 @@ func (b *Bot) spRenderEntrance(ctx context.Context, chatID int64, editMsgID *int
 	case ent.SectorsOK:
 		rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.entry_by_sectors_btn", nil), "sp:sm"))
 	}
-	rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.entry_done_btn", nil), "sp:ok"))
-	if st.PassID != nil {
-		rows = append(rows, spBtn("« "+b.texts.T(loc, "bot.scan.back_card_btn", nil), "sp:v:"+st.PassID.String()), b.spHomeRow(loc))
-	} else {
-		rows = append(rows, spBtn("« "+b.texts.T(loc, "bot.btn_back", nil), "sp:bk"), b.spCancelRow(loc, st.EventID))
-	}
+	rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.entry_done_btn", nil), "sp:ok"),
+		spBtn("« "+b.texts.T(loc, "bot.scan.back_card_btn", nil), "sp:v:"+st.PassID.String()), b.spHomeRow(loc))
 	b.reply(ctx, chatID, editMsgID, text, &models.InlineKeyboardMarkup{InlineKeyboard: rows})
 }
 
-// spToPhones shows the phones step, or the choice again when the marks made
-// before do not fit the dates chosen now. The marks are never dropped silently.
-func (b *Bot) spToPhones(ctx context.Context, chatID int64, editMsgID *int, id *Identity, st scannerPassDialog) {
-	loc := id.Locale()
-	ent := st.Entrance
-	if len(ent.Limit.Names) == 0 {
-		ent.Limit = spLimit{}
-		b.spRenderPhones(ctx, chatID, editMsgID, id, st)
-		return
-	}
-	note := ""
-	if ent.Limit.Sectors && !ent.SectorsOK {
-		ent.Draft = spLimit{}
-		note = b.texts.T(loc, "bot.scan.err_entry_again", nil)
-	} else if _, bad := spPassDatesBody(ent.Dates, ent.Limit); bad >= 0 {
-		ent.Draft = spLimit{Sectors: ent.Limit.Sectors, Names: spOffered(ent.Dates, ent.Limit)}
-		note = b.spDateRefusal(loc, ent.Dates[bad], ent.Limit.Sectors)
-	} else {
-		ent.Limit.Names = spOffered(ent.Dates, ent.Limit)
-		b.spRenderPhones(ctx, chatID, editMsgID, id, st)
-		return
-	}
-	ent.MustPick = len(ent.Draft.Names) == 0
-	b.spRenderEntrance(ctx, chatID, editMsgID, id, st, note+"\n\n")
-}
-
 // spEntrancePress handles the presses of the choice; the caller holds the
-// person's lock and has loaded the state.
-func (b *Bot) spEntrancePress(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, st scannerPassDialog, kind, arg string) {
+// person's lock.
+func (b *Bot) spEntrancePress(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt, kind, arg string) {
 	loc := id.Locale()
+	st, step, found := b.loadScannerPassState(ctx, id.Link.TelegramUserID, id.Current.OrgID)
+	if !found || step != spStepEntrance || st.Entrance == nil || st.PassID == nil {
+		// The choice ran out (or was ended by another screen): say so, rather than
+		// act on a press of rows that may be stale.
+		b.spExpired(ctx, chatID, editMsgID, loc)
+		return
+	}
 	ent := st.Entrance
 	switch kind {
-	case "cg":
-		ent.Draft = ent.Limit
-		if len(ent.Draft.Names) == 0 {
-			ent.Draft = spLimit{Sectors: ent.SectorsOK && len(spNames(ent.Dates, false)) < 2}
-		}
-		ent.MustPick = false
 	case "c":
 		ent.Draft = spToggle(ent.Dates, ent.Draft, arg)
 	case "ca":
@@ -653,14 +531,6 @@ func (b *Bot) spEntrancePress(ctx context.Context, chatID int64, editMsgID *int,
 			ent.MustPick = ent.MustPick || len(ent.Draft.Names) > 0
 			ent.Draft = spLimit{}
 		}
-	case "bk":
-		// Back without "Done": the marks of the screen are dropped.
-		if _, bad := spPassDatesBody(ent.Dates, ent.Limit); bad >= 0 || (ent.Limit.Sectors && len(ent.Limit.Names) > 0 && !ent.SectorsOK) {
-			b.spRenderDates(ctx, chatID, editMsgID, id, st, "")
-			return
-		}
-		b.spRenderPhones(ctx, chatID, editMsgID, id, st)
-		return
 	case "ok":
 		if len(ent.Draft.Names) == 0 && ent.MustPick {
 			b.spRenderEntrance(ctx, chatID, editMsgID, id, st, b.texts.T(loc, "bot.scan.err_entry_pick", nil)+"\n\n")
@@ -671,12 +541,7 @@ func (b *Bot) spEntrancePress(ctx context.Context, chatID int64, editMsgID *int,
 			b.spRenderEntrance(ctx, chatID, editMsgID, id, st, b.spDateRefusal(loc, ent.Dates[bad], ent.Draft.Sectors)+"\n\n")
 			return
 		}
-		if st.PassID != nil {
-			b.spSaveEntrance(ctx, chatID, editMsgID, id, jwt, st, body)
-			return
-		}
-		ent.Limit, ent.MustPick = ent.Draft, false
-		b.spRenderPhones(ctx, chatID, editMsgID, id, st)
+		b.spSaveEntrance(ctx, chatID, editMsgID, id, jwt, st, body)
 		return
 	}
 	b.spRenderEntrance(ctx, chatID, editMsgID, id, st, "")
@@ -690,7 +555,7 @@ func (b *Bot) spOpenEntrance(ctx context.Context, chatID int64, editMsgID *int, 
 		b.spError(ctx, chatID, editMsgID, id, err, "home")
 		return
 	}
-	if spStatus(pass, time.Now()) == "off" {
+	if pass.Kind == spKindStanding || spStatus(pass, time.Now()) == "off" {
 		b.spReplyCard(ctx, chatID, editMsgID, id, jwt, pass, "")
 		return
 	}
@@ -711,7 +576,7 @@ func (b *Bot) spOpenEntrance(ctx context.Context, chatID int64, editMsgID *int, 
 	if len(ent.Draft.Names) == 0 && !ent.MustPick {
 		ent.Draft.Sectors = ent.SectorsOK && len(spNames(dates, false)) < 2
 	}
-	st := scannerPassDialog{OrgID: id.Current.OrgID, EventID: event, Label: pass.Label, PassID: &passID, Entrance: ent}
+	st := scannerPassDialog{OrgID: id.Current.OrgID, EventID: event, Name: spName(pass), PassID: &passID, Entrance: ent}
 	b.spRenderEntrance(ctx, chatID, editMsgID, id, st, note)
 }
 

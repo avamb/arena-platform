@@ -18,12 +18,17 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/http/openapi"
 )
 
+// spKindStanding is the pass of a permanent controller: every date of the
+// organization, the future ones too (spec 75).
+const spKindStanding = "standing"
+
 // ScannerPass is a controller pass as the bot reads it.
 type ScannerPass struct {
 	openapi.ScannerPass
-	State       *string    `json:"state,omitempty"`
-	ClosedAt    *time.Time `json:"closed_at,omitempty"`
-	UploadUntil *time.Time `json:"upload_until,omitempty"`
+	ControllerName *string    `json:"controller_name,omitempty"`
+	State          *string    `json:"state,omitempty"`
+	ClosedAt       *time.Time `json:"closed_at,omitempty"`
+	UploadUntil    *time.Time `json:"upload_until,omitempty"`
 }
 
 // ScannerPassCreated is the answer of a new pass: the pass and its link.
@@ -32,12 +37,50 @@ type ScannerPassCreated struct {
 	Pairing openapi.ScannerPairingLink `json:"pairing"`
 }
 
-// ScannerPassCreate is the body of a new pass. The window is never sent: the
-// server works out the default from the dates.
+// ScannerPassCreate is the body of a new controller: one name, one phone (the
+// server's default with a controller_name). Kind is empty for a one-off
+// controller and spKindStanding for a permanent one. A nil window is the
+// server's default.
 type ScannerPassCreate struct {
-	Label      string
-	Sessions   []ScannerPassDate
-	MaxDevices int
+	ControllerName string            `json:"controller_name"`
+	Kind           string            `json:"kind,omitempty"`
+	Sessions       []ScannerPassDate `json:"sessions,omitempty"`
+	ValidFrom      *time.Time        `json:"valid_from,omitempty"`
+	ValidUntil     *time.Time        `json:"valid_until,omitempty"`
+}
+
+// ScannerController is a controller as the overview lists it.
+type ScannerController struct {
+	PassID          uuid.UUID  `json:"pass_id"`
+	Name            string     `json:"name"`
+	Kind            string     `json:"kind"`
+	State           string     `json:"state"`
+	ValidUntil      *time.Time `json:"valid_until"`
+	AllTiers        bool       `json:"all_tiers"`
+	PhonesConnected int        `json:"phones_connected"`
+	MaxDevices      int        `json:"max_devices"`
+	LastSeenAt      *time.Time `json:"last_seen_at"`
+	CreatedAt       time.Time  `json:"created_at"`
+}
+
+// ScannerOverviewDate is one upcoming date with who may check its tickets.
+type ScannerOverviewDate struct {
+	SessionID       uuid.UUID           `json:"session_id"`
+	EventID         uuid.UUID           `json:"event_id"`
+	EventName       string              `json:"event_name"`
+	StartAt         time.Time           `json:"start_at"`
+	Timezone        string              `json:"timezone"`
+	VenueName       string              `json:"venue_name"`
+	DoorsOpenAt     *time.Time          `json:"doors_open_at"`
+	TicketsTotal    int                 `json:"tickets_total"`
+	PhonesConnected int                 `json:"phones_connected"`
+	Controllers     []ScannerController `json:"controllers"`
+}
+
+// ScannerOverview is the upcoming dates and the permanent controllers.
+type ScannerOverview struct {
+	Sessions []ScannerOverviewDate `json:"sessions"`
+	Standing []ScannerController   `json:"standing"`
 }
 
 // ScannerPassDate is one date of a pass in a request. No TierIDs and no
@@ -147,10 +190,36 @@ func (c *ArenaClient) GetScannerPass(ctx context.Context, jwt string, orgID, pas
 
 // CreateScannerPass makes a pass and returns it with its pairing link.
 func (c *ArenaClient) CreateScannerPass(ctx context.Context, jwt string, orgID uuid.UUID, in ScannerPassCreate) (ScannerPassCreated, error) {
-	body := map[string]any{"label": in.Label, "sessions": in.Sessions, "max_devices": in.MaxDevices}
 	var out ScannerPassCreated
-	err := c.do(ctx, http.MethodPost, scannerBase(orgID)+"/passes", jwt, body, &out)
+	err := c.do(ctx, http.MethodPost, scannerBase(orgID)+"/passes", jwt, in, &out)
 	return out, err
+}
+
+// ScannerOverview reads the upcoming dates (of one event when eventID is set)
+// with their controllers, and the permanent controllers.
+func (c *ArenaClient) ScannerOverview(ctx context.Context, jwt string, orgID uuid.UUID, eventID *uuid.UUID) (ScannerOverview, error) {
+	path := "/v1/organizations/" + orgID.String() + "/scanner-overview"
+	if eventID != nil {
+		path += "?" + url.Values{"event_id": {eventID.String()}}.Encode()
+	}
+	var out ScannerOverview
+	err := c.do(ctx, http.MethodGet, path, jwt, nil, &out)
+	return out, err
+}
+
+// PatchScannerPass changes the named fields of a pass; a nil value is sent as
+// null (valid_until of a permanent controller: no end date).
+func (c *ArenaClient) PatchScannerPass(ctx context.Context, jwt string, orgID, passID uuid.UUID, fields map[string]any) (ScannerPass, error) {
+	var out ScannerPass
+	err := c.do(ctx, http.MethodPatch, scannerPassPath(orgID, passID), jwt, fields, &out)
+	return out, err
+}
+
+// SendScannerPassEmail mails the link of the pass. code must be the pass's
+// working pairing code.
+func (c *ArenaClient) SendScannerPassEmail(ctx context.Context, jwt string, orgID, passID uuid.UUID, email, code, locale string) error {
+	body := map[string]string{"email": email, "code": code, "locale": locale}
+	return c.do(ctx, http.MethodPost, scannerPassPath(orgID, passID)+"/send-email", jwt, body, nil)
 }
 
 // SetScannerPassDates replaces the dates of a pass, with their limits.
@@ -173,10 +242,15 @@ func (c *ArenaClient) RevokeScannerPass(ctx context.Context, jwt string, orgID, 
 }
 
 // LinkScannerPass makes a new link of a pass (the old one stops, and a turned-off
-// pass is turned on again).
-func (c *ArenaClient) LinkScannerPass(ctx context.Context, jwt string, orgID, passID uuid.UUID) (openapi.ScannerPairingLink, error) {
+// pass is turned on again). With replace, the phone that connects by the new
+// link takes the place of the phones connected before.
+func (c *ArenaClient) LinkScannerPass(ctx context.Context, jwt string, orgID, passID uuid.UUID, replace bool) (openapi.ScannerPairingLink, error) {
 	var out openapi.ScannerPairingLink
-	err := c.do(ctx, http.MethodPost, scannerPassPath(orgID, passID)+"/link", jwt, nil, &out)
+	var body any
+	if replace {
+		body = map[string]bool{"replace_device": true}
+	}
+	err := c.do(ctx, http.MethodPost, scannerPassPath(orgID, passID)+"/link", jwt, body, &out)
 	return out, err
 }
 

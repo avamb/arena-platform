@@ -108,9 +108,9 @@ func (it screenItem) label() string {
 // helpItemIDs is every id an item of a help screen may have.
 var helpItemIDs = []string{
 	"el.filters", "el.search", "el.event", "el.paging", "el.clear",
-	"ec.publish", "ec.link", "ec.s", "ec.e", "ec.p", "ec.m",
+	"ec.publish", "ec.link", "ec.controllers", "ec.s", "ec.e", "ec.p", "ec.m",
 	"sa.org", "sa.events", "sa.ads",
-	"gs.summary", "gs.funnel", "gs.orders", "gs.guests", "gs.controllers", "gs.csv", "gs.dates", "gs.shop",
+	"gs.summary", "gs.funnel", "gs.orders", "gs.guests", "gs.csv", "gs.dates", "gs.shop",
 	"eo.add", "eo.offer",
 	"ge.edit", "ge.sessions", "ge.cat", "ge.seats", "ge.materials", "ge.sample", "ge.text", "ge.translations", "ge.promoter", "ge.series",
 	"tr.lang", "tr.machine",
@@ -118,7 +118,7 @@ var helpItemIDs = []string{
 	"gm.copy", "gm.publish", "gm.off", "gm.archive", "gm.delete",
 	"so.orders", "so.refunds", "so.disputes",
 	"sp.promo", "sp.invite", "sp.link", "sp.mail",
-	"sd.scanner", "sd.guests",
+	"sd.controllers", "sd.scanner", "sd.guests",
 	"ss.org", "ss.pay", "ss.team", "ss.team_add", "ss.promoter", "ss.venues", "ss.notif", "ss.lang", "ss.switch",
 	"sh.orders", "sh.close", "sh.open", "sh.settings", "sh.web",
 }
