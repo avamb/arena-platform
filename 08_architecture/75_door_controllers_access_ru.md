@@ -51,7 +51,7 @@
 
 ## 4. API
 
-`POST /v1/organizations/{org_id}/scanner-passes` (существующий): `kind` может
+`POST /v1/organizations/{org_id}/scanner/passes` (существующий): `kind` может
 быть `standing`; новое поле `controller_name`. `label` можно не присылать, если
 есть `controller_name` — тогда label = имя. `max_devices` по умолчанию 1, если
 есть `controller_name`. Без `valid_from/valid_until` у `standard` берётся
@@ -59,10 +59,10 @@
 устройства), `valid_until: null` допустим только у `standing` (снять срок).
 Ответы пропуска получают `controller_name`.
 
-`POST …/scanner-passes/{pass_id}/link` (существующий): необязательное тело
+`POST …/scanner/passes/{pass_id}/link` (существующий): необязательное тело
 `{"replace_device": true}`.
 
-`POST …/scanner-passes/{pass_id}/send-email` `{ "email", "code", "locale"? }` →
+`POST …/scanner/passes/{pass_id}/send-email` `{ "email", "code", "locale"? }` →
 202. Код обязан быть действующим кодом ИМЕННО этого пропуска (сравнение по
 хешу), иначе 422 `scanner_pass.invalid_code`. Письмо: кто приглашает, на что,
 ссылка, как подключиться, до какого момента действует. Лимит 20 писем в час на
