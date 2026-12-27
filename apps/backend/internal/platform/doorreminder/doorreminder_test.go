@@ -100,7 +100,7 @@ func TestRender_EveryLocale(t *testing.T) {
 func TestRender_TwoPhonesNeedNoAdvice(t *testing.T) {
 	tx := testTexts(t)
 	m := sampleMessage(KindDay, 2)
-	m.Dates[0].PhonesConnected, m.Dates[1].PhonesConnected = 2, 3
+	m.Dates[0].PhonesRecent, m.Dates[1].PhonesRecent = 2, 3
 	if text, _ := tx.render("en", m); strings.Contains(text, tx.t("en", keyAdvice, nil)) {
 		t.Fatalf("advice with two phones:\n%s", text)
 	}

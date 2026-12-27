@@ -24,11 +24,13 @@ LIMIT  $4;
 -- The open passes with stored dates (standard, demo) of the dates $2.
 SELECT ps.session_id, (ps.all_tiers AND ps.sector_plan_version_id IS NULL),
        p.id, COALESCE(p.controller_name, p.label), p.kind, p.valid_from, p.valid_until, p.max_devices, p.created_at,
-       c.phones, c.last_seen_at
+       c.phones, c.recent_phones, c.last_seen_at
 FROM   scanner_pass_scope ps
 JOIN   scanner_passes p ON p.id = ps.pass_id AND p.org_id = $1
 CROSS  JOIN LATERAL (
            SELECT count(*) FILTER (WHERE d.refresh_expires_at IS NULL OR d.refresh_expires_at > $3) AS phones,
+                  count(*) FILTER (WHERE (d.refresh_expires_at IS NULL OR d.refresh_expires_at > $3)
+                                     AND COALESCE(d.last_seen_at, d.created_at) > $4) AS recent_phones,
                   max(d.last_seen_at) AS last_seen_at
            FROM   scanner_devices d
            WHERE  d.pass_id = p.id AND d.revoked_at IS NULL AND d.replaced_at IS NULL) c
@@ -40,10 +42,12 @@ ORDER  BY p.created_at, p.id;
 
 -- name: ListStandingScannerControllers :many
 SELECT p.id, COALESCE(p.controller_name, p.label), p.kind, p.valid_from, p.valid_until, p.max_devices, p.created_at,
-       c.phones, c.last_seen_at
+       c.phones, c.recent_phones, c.last_seen_at
 FROM   scanner_passes p
 CROSS  JOIN LATERAL (
            SELECT count(*) FILTER (WHERE d.refresh_expires_at IS NULL OR d.refresh_expires_at > $2) AS phones,
+                  count(*) FILTER (WHERE (d.refresh_expires_at IS NULL OR d.refresh_expires_at > $2)
+                                     AND COALESCE(d.last_seen_at, d.created_at) > $3) AS recent_phones,
                   max(d.last_seen_at) AS last_seen_at
            FROM   scanner_devices d
            WHERE  d.pass_id = p.id AND d.revoked_at IS NULL AND d.replaced_at IS NULL) c
@@ -55,7 +59,7 @@ ORDER  BY p.created_at, p.id;
 
 -- name: CountScannerOrganizerPhones :one
 -- The connected personal phones of the people who may scan in the organization.
-SELECT count(*)
+SELECT count(*), count(*) FILTER (WHERE COALESCE(d.last_seen_at, d.created_at) > $3)
 FROM   scanner_devices d
 WHERE  d.org_id = $1
   AND  d.user_id IS NOT NULL

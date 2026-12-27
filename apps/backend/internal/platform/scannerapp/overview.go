@@ -19,6 +19,9 @@ const (
 	OverviewPast = 6 * time.Hour
 	// OverviewLimit is how many dates the overview returns at most.
 	OverviewLimit = 50
+	// PhoneSeenWithin: a connected phone not seen for longer may be lost or
+	// replaced, so the reminders do not rely on it.
+	PhoneSeenWithin = 30 * 24 * time.Hour
 )
 
 // Overview is the next dates of an organization with their controllers.
@@ -43,6 +46,10 @@ type OverviewSession struct {
 	// its Controllers, of the standing passes still open when it starts and
 	// the personal phones of the organizers.
 	PhonesConnected int64
+	// PhonesRecent are the PhonesConnected seen within PhoneSeenWithin (a
+	// phone never seen counts from its pairing). For the reminders; the API
+	// does not return it.
+	PhonesRecent int64
 	// Controllers are the open passes of the date, standing ones left out;
 	// never nil.
 	Controllers []Controller
@@ -73,12 +80,13 @@ type Controller struct {
 // out.
 func ReadOverview(ctx context.Context, db gen.DBTX, orgID uuid.UUID, eventID *uuid.UUID, now time.Time) (Overview, error) {
 	q := gen.New(db)
+	seenSince := now.Add(-PhoneSeenWithin)
 	out := Overview{Sessions: []OverviewSession{}, Standing: []Controller{}}
 	dates, err := q.ListScannerOverviewSessions(ctx, orgID, eventID, now.Add(-OverviewPast), OverviewLimit)
 	if err != nil {
 		return Overview{}, fmt.Errorf("scannerapp: read overview dates: %w", err)
 	}
-	standing, err := q.ListStandingScannerControllers(ctx, orgID, now)
+	standing, err := q.ListStandingScannerControllers(ctx, orgID, now, seenSince)
 	if err != nil {
 		return Overview{}, fmt.Errorf("scannerapp: read standing controllers: %w", err)
 	}
@@ -98,7 +106,7 @@ func ReadOverview(ctx context.Context, db gen.DBTX, orgID uuid.UUID, eventID *uu
 	if err != nil {
 		return Overview{}, err
 	}
-	personal, err := q.CountScannerOrganizerPhones(ctx, orgID, now)
+	personal, personalRecent, err := q.CountScannerOrganizerPhones(ctx, orgID, now, seenSince)
 	if err != nil {
 		return Overview{}, fmt.Errorf("scannerapp: count personal phones: %w", err)
 	}
@@ -106,17 +114,18 @@ func ReadOverview(ctx context.Context, db gen.DBTX, orgID uuid.UUID, eventID *uu
 		s := OverviewSession{
 			SessionID: d.SessionID, EventID: d.EventID, EventName: d.EventName, StartAt: d.StartAt,
 			Timezone: d.VenueTimezone, VenueName: d.VenueName, DoorsOpenAt: d.DoorsOpenAt,
-			TicketsTotal: counters[d.SessionID].TicketsTotal, PhonesConnected: personal, Controllers: []Controller{},
+			TicketsTotal: counters[d.SessionID].TicketsTotal, PhonesConnected: personal, PhonesRecent: personalRecent, Controllers: []Controller{},
 		}
 		for _, r := range standing {
 			// A pass that ends before the date starts does not serve it.
 			if r.ValidUntil == nil || r.ValidUntil.After(d.StartAt) {
 				s.PhonesConnected += r.Phones
+				s.PhonesRecent += r.RecentPhones
 			}
 		}
 		out.Sessions = append(out.Sessions, s)
 	}
-	rows, err := q.ListScannerControllersOfSessions(ctx, orgID, ids, now)
+	rows, err := q.ListScannerControllersOfSessions(ctx, orgID, ids, now, seenSince)
 	if err != nil {
 		return Overview{}, fmt.Errorf("scannerapp: read controllers: %w", err)
 	}
@@ -127,6 +136,7 @@ func ReadOverview(ctx context.Context, db gen.DBTX, orgID uuid.UUID, eventID *uu
 		}
 		out.Sessions[i].Controllers = append(out.Sessions[i].Controllers, controllerOf(r))
 		out.Sessions[i].PhonesConnected += r.Phones
+		out.Sessions[i].PhonesRecent += r.RecentPhones
 	}
 	return out, nil
 }

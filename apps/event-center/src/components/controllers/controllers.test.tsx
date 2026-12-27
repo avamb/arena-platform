@@ -71,7 +71,7 @@ beforeEach(() => {
   vi.mocked(api.emailScannerPassLink).mockResolvedValue(undefined);
   vi.mocked(api.turnOffScannerPass).mockResolvedValue(undefined);
   vi.mocked(api.updateScannerPass).mockResolvedValue({} as never);
-  vi.mocked(api.fetchScannerPass).mockResolvedValue({ id: "p1", accepted: 1 } as never);
+  vi.mocked(api.fetchScannerPass).mockResolvedValue({ id: "p1", accepted: 1, revoked_at: null } as never);
 });
 afterEach(() => {
   while (roots.length > 0) act(() => (roots.pop() as Root).unmount());
@@ -185,6 +185,19 @@ describe("ControllersSection", () => {
     expect(api.newScannerPassLink).toHaveBeenLastCalledWith(ORG, "p1", false);
   });
 
+  it("says that a new link turns a controller on, and does not offer to keep the phone", async () => {
+    await mount();
+    await press("controller-new-link");
+    expect(byId("controller-link-dialog")?.textContent).not.toContain("turns the controller on again");
+    await press("controller-link-dialog-cancel");
+    vi.mocked(api.fetchScannerPass).mockResolvedValue({ id: "p1", accepted: 1, revoked_at: "2026-12-20T00:00:00Z", state: "closed" } as never);
+    await press("controller-new-link");
+    expect(byId("controller-link-dialog")?.textContent).toContain("turns the controller on again");
+    expect(byId("controller-keep")).toBeNull();
+    await press("controller-link-dialog-submit");
+    expect(api.newScannerPassLink).toHaveBeenLastCalledWith(ORG, "p1", true);
+  });
+
   it("offers the replacement by the places of the pass, not by the phones seen lately", async () => {
     vi.mocked(api.fetchScannerOverview).mockResolvedValue({ sessions: [], standing: [person({ kind: "standing", phones_connected: 0 })] });
     await mount();
@@ -194,7 +207,7 @@ describe("ControllersSection", () => {
     expect(api.newScannerPassLink).toHaveBeenLastCalledWith(ORG, "p1", true);
     expect(byId("controller-link-limit")?.textContent).toContain("7 days");
 
-    vi.mocked(api.fetchScannerPass).mockResolvedValue({ id: "p1", accepted: 0 } as never);
+    vi.mocked(api.fetchScannerPass).mockResolvedValue({ id: "p1", accepted: 0, revoked_at: null } as never);
     await press("controller-new-link");
     expect(byId("controller-replace")).toBeNull();
   });

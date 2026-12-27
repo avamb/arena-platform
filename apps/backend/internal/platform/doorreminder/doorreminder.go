@@ -7,8 +7,9 @@
 // is none (Due):
 //
 //   - day: 24 to 20 hours before;
-//   - soon: 3 hours to 30 minutes before, only while no phone at all can check
-//     tickets on the date.
+//   - soon: 3 hours to 30 minutes before, only while no phone that can
+//     check tickets on the date was seen in the last 30 days
+//     (OverviewSession.PhonesRecent).
 //
 // Rules:
 //
@@ -18,7 +19,9 @@
 //   - a date that enters the day window takes along the other dates of the
 //     organization on the same calendar day (each on the clock of its venue)
 //     whose entrance is still ahead, so two shows of a day make one message;
-//     "soon" is for each date apart;
+//     "soon" is for each date apart, but a person gets at most one "soon" of an
+//     organization in 3 hours (soonEvery): a date held back is not claimed, so
+//     a later run may still tell about it;
 //   - each (date, start time, kind, person) at most once: the scanner_reminders
 //     rows are inserted BEFORE the message is sent. A send that failed for a
 //     passing reason takes them back, so the next run tries again; a refused
@@ -65,6 +68,10 @@ const (
 	// one enters the window (a day of 25 hours included).
 	sameDay             = dayFrom + 25*time.Hour
 	soonFrom, soonUntil = 3 * time.Hour, 30 * time.Minute
+
+	// soonEvery is the least time between two soon messages of one
+	// organization to one person.
+	soonEvery = 3 * time.Hour
 
 	// runLimit bounds one run; whoever is left is reached by the next one.
 	runLimit = 4 * time.Minute
@@ -327,7 +334,7 @@ func (j *Job) RunOnce(ctx context.Context, now time.Time) (int, error) {
 
 // remind sends one person the dates of b they were not told about yet.
 func (j *Job) remind(ctx context.Context, now time.Time, b *batch, p person) (bool, error) {
-	open, err := j.unclaimed(ctx, b, p.UserID)
+	open, err := j.unclaimed(ctx, now, b, p.UserID)
 	if err != nil || len(open) == 0 {
 		return false, err
 	}
@@ -335,7 +342,7 @@ func (j *Job) remind(ctx context.Context, now time.Time, b *batch, p person) (bo
 	if err != nil || len(msg.Dates) == 0 {
 		return false, err
 	}
-	claims, err := j.claim(ctx, b, p.UserID, &msg)
+	claims, err := j.claim(ctx, now, b, p.UserID, &msg)
 	if err != nil || len(claims) == 0 {
 		return false, err
 	}
@@ -369,8 +376,9 @@ func (j *Job) remind(ctx context.Context, now time.Time, b *batch, p person) (bo
 	return false, fmt.Errorf("doorreminder: send: %w", failure)
 }
 
-// unclaimed are the dates of b the person has no reminder of.
-func (j *Job) unclaimed(ctx context.Context, b *batch, userID uuid.UUID) ([]date, error) {
+// unclaimed are the dates of b the person has no reminder of; none for soon
+// when the person got one of this organization less than soonEvery ago.
+func (j *Job) unclaimed(ctx context.Context, now time.Time, b *batch, userID uuid.UUID) ([]date, error) {
 	ids, starts := make([]uuid.UUID, len(b.Dates)), make([]time.Time, len(b.Dates))
 	for i, d := range b.Dates {
 		ids[i], starts[i] = d.SessionID, d.StartAt
@@ -381,7 +389,10 @@ func (j *Job) unclaimed(ctx context.Context, b *batch, userID uuid.UUID) ([]date
 		WHERE  NOT EXISTS (SELECT 1 FROM scanner_reminders r
 		                   WHERE r.session_id = x.session_id AND r.start_at = x.start_at
 		                     AND r.kind = $3 AND r.user_id = $4)
-		ORDER  BY x.n`, ids, starts, b.Kind, userID)
+		  AND  ($3 <> 'soon' OR NOT EXISTS (
+		           SELECT 1 FROM scanner_reminders r
+		           WHERE r.org_id = $5 AND r.user_id = $4 AND r.kind = 'soon' AND r.created_at > $6))
+		ORDER  BY x.n`, ids, starts, b.Kind, userID, b.OrgID, now.Add(-soonEvery))
 	if err != nil {
 		return nil, fmt.Errorf("doorreminder: read claims: %w", err)
 	}
@@ -398,7 +409,7 @@ func (j *Job) unclaimed(ctx context.Context, b *batch, userID uuid.UUID) ([]date
 
 // collect reads the controllers and phones of the dates as of this moment and
 // drops the dates that need no reminder any more: moved, cancelled, without
-// tickets, or, for "soon", with a phone.
+// tickets, or, for "soon", with a phone seen lately.
 func (j *Job) collect(ctx context.Context, now time.Time, b *batch, dates []date) (message, error) {
 	msg := message{Kind: b.Kind, OrgID: b.OrgID, OrgName: b.OrgName}
 	ov, err := scannerapp.ReadOverview(ctx, j.pool, b.OrgID, nil, now)
@@ -427,7 +438,7 @@ func (j *Job) collect(ctx context.Context, now time.Time, b *batch, dates []date
 		if !ok || !s.StartAt.Equal(d.StartAt) || s.TicketsTotal == 0 {
 			continue
 		}
-		if b.Kind == KindSoon && (Due(now, opensAt(s)) != KindSoon || s.PhonesConnected > 0) {
+		if b.Kind == KindSoon && (Due(now, opensAt(s)) != KindSoon || s.PhonesRecent > 0) {
 			continue
 		}
 		msg.Dates = append(msg.Dates, s)
@@ -455,17 +466,17 @@ func opensAt(s scannerapp.OverviewSession) time.Time {
 
 // claim records the reminders of msg and leaves in it the dates this run got;
 // another worker may have taken some. It answers the ids of its rows.
-func (j *Job) claim(ctx context.Context, b *batch, userID uuid.UUID, msg *message) ([]uuid.UUID, error) {
+func (j *Job) claim(ctx context.Context, now time.Time, b *batch, userID uuid.UUID, msg *message) ([]uuid.UUID, error) {
 	ids, starts := make([]uuid.UUID, len(msg.Dates)), make([]time.Time, len(msg.Dates))
 	for i, d := range msg.Dates {
 		ids[i], starts[i] = d.SessionID, d.StartAt
 	}
 	rows, err := j.pool.Query(ctx, `
-		INSERT INTO scanner_reminders (org_id, session_id, start_at, kind, user_id)
-		SELECT $1, x.session_id, x.start_at, $4, $5
+		INSERT INTO scanner_reminders (org_id, session_id, start_at, kind, user_id, created_at)
+		SELECT $1, x.session_id, x.start_at, $4, $5, $6
 		FROM   unnest($2::uuid[], $3::timestamptz[]) AS x(session_id, start_at)
 		ON CONFLICT (session_id, start_at, kind, user_id) DO NOTHING
-		RETURNING id, session_id`, b.OrgID, ids, starts, b.Kind, userID)
+		RETURNING id, session_id`, b.OrgID, ids, starts, b.Kind, userID, now)
 	if err != nil {
 		return nil, fmt.Errorf("doorreminder: claim: %w", err)
 	}

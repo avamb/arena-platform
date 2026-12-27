@@ -29,6 +29,8 @@ export function ControllerCard({
   const [replace, setReplace] = useState(true);
   // Phones that hold a place on the pass. The overview count leaves out phones unused for long, so the pass is read.
   const [accepted, setAccepted] = useState(0);
+  // The pass was turned off: a new link turns it on, and its phones never come back.
+  const [off, setOff] = useState(false);
   const [reading, setReading] = useState(false);
   const [readError, setReadError] = useState<unknown>(null);
   const c = controller;
@@ -43,6 +45,7 @@ export function ControllerCard({
     try {
       const pass = await fetchScannerPass(orgId, c.pass_id);
       setAccepted(pass.accepted);
+      setOff(pass.revoked_at !== null);
       setReplace(true);
       setDialog("link");
     } catch (err) {
@@ -93,7 +96,7 @@ export function ControllerCard({
         <ConfirmPressDialog
           title={t("controllers.newLink.title")}
           subject={c.name}
-          explain={t("controllers.newLink.explain")}
+          explain={t(off ? "controllers.newLink.explainOff" : "controllers.newLink.explain")}
           confirmLabel={t("controllers.newLink.confirm")}
           testId="controller-link-dialog"
           onCancel={() => setDialog(null)}
@@ -104,7 +107,7 @@ export function ControllerCard({
             onChanged();
           }}
         >
-          {accepted > 0 && (
+          {accepted > 0 && !off && (
             <fieldset className="controller-replace">
               <legend className="visually-hidden">{t("controllers.newLink.title")}</legend>
               <label className="check">

@@ -72,18 +72,23 @@ type ScannerControllerRow struct {
 	MaxDevices int32      `json:"max_devices"`
 	CreatedAt  time.Time  `json:"created_at"`
 	Phones     int64      `json:"phones"`
-	LastSeenAt *time.Time `json:"last_seen_at"`
+	// RecentPhones are the Phones seen after the seenSince of the query (a
+	// phone never seen counts from its pairing).
+	RecentPhones int64      `json:"recent_phones"`
+	LastSeenAt   *time.Time `json:"last_seen_at"`
 }
 
 const listScannerControllersOfSessions = `-- name: ListScannerControllersOfSessions :many
 -- The open passes with stored dates (standard, demo) of the dates $2.
 SELECT ps.session_id, (ps.all_tiers AND ps.sector_plan_version_id IS NULL),
        p.id, COALESCE(p.controller_name, p.label), p.kind, p.valid_from, p.valid_until, p.max_devices, p.created_at,
-       c.phones, c.last_seen_at
+       c.phones, c.recent_phones, c.last_seen_at
 FROM   scanner_pass_scope ps
 JOIN   scanner_passes p ON p.id = ps.pass_id AND p.org_id = $1
 CROSS  JOIN LATERAL (
            SELECT count(*) FILTER (WHERE d.refresh_expires_at IS NULL OR d.refresh_expires_at > $3) AS phones,
+                  count(*) FILTER (WHERE (d.refresh_expires_at IS NULL OR d.refresh_expires_at > $3)
+                                     AND COALESCE(d.last_seen_at, d.created_at) > $4) AS recent_phones,
                   max(d.last_seen_at) AS last_seen_at
            FROM   scanner_devices d
            WHERE  d.pass_id = p.id AND d.revoked_at IS NULL AND d.replaced_at IS NULL) c
@@ -97,8 +102,8 @@ ORDER  BY p.created_at, p.id
 // ListScannerControllersOfSessions lists the passes of orgID open at now on
 // each of the dates, one row per date and pass; standing passes are left out
 // (ListStandingScannerControllers).
-func (q *Queries) ListScannerControllersOfSessions(ctx context.Context, orgID uuid.UUID, sessionIDs []uuid.UUID, now time.Time) ([]ScannerControllerRow, error) {
-	rows, err := q.db.Query(ctx, listScannerControllersOfSessions, orgID, sessionIDs, now)
+func (q *Queries) ListScannerControllersOfSessions(ctx context.Context, orgID uuid.UUID, sessionIDs []uuid.UUID, now, seenSince time.Time) ([]ScannerControllerRow, error) {
+	rows, err := q.db.Query(ctx, listScannerControllersOfSessions, orgID, sessionIDs, now, seenSince)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +112,7 @@ func (q *Queries) ListScannerControllersOfSessions(ctx context.Context, orgID uu
 	for rows.Next() {
 		var r ScannerControllerRow
 		if err := rows.Scan(&r.SessionID, &r.AllTiers, &r.PassID, &r.Name, &r.Kind, &r.ValidFrom, &r.ValidUntil,
-			&r.MaxDevices, &r.CreatedAt, &r.Phones, &r.LastSeenAt); err != nil {
+			&r.MaxDevices, &r.CreatedAt, &r.Phones, &r.RecentPhones, &r.LastSeenAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -117,10 +122,12 @@ func (q *Queries) ListScannerControllersOfSessions(ctx context.Context, orgID uu
 
 const listStandingScannerControllers = `-- name: ListStandingScannerControllers :many
 SELECT p.id, COALESCE(p.controller_name, p.label), p.kind, p.valid_from, p.valid_until, p.max_devices, p.created_at,
-       c.phones, c.last_seen_at
+       c.phones, c.recent_phones, c.last_seen_at
 FROM   scanner_passes p
 CROSS  JOIN LATERAL (
            SELECT count(*) FILTER (WHERE d.refresh_expires_at IS NULL OR d.refresh_expires_at > $2) AS phones,
+                  count(*) FILTER (WHERE (d.refresh_expires_at IS NULL OR d.refresh_expires_at > $2)
+                                     AND COALESCE(d.last_seen_at, d.created_at) > $3) AS recent_phones,
                   max(d.last_seen_at) AS last_seen_at
            FROM   scanner_devices d
            WHERE  d.pass_id = p.id AND d.revoked_at IS NULL AND d.replaced_at IS NULL) c
@@ -133,8 +140,8 @@ ORDER  BY p.created_at, p.id
 
 // ListStandingScannerControllers lists the standing passes of orgID open at
 // now, oldest first.
-func (q *Queries) ListStandingScannerControllers(ctx context.Context, orgID uuid.UUID, now time.Time) ([]ScannerControllerRow, error) {
-	rows, err := q.db.Query(ctx, listStandingScannerControllers, orgID, now)
+func (q *Queries) ListStandingScannerControllers(ctx context.Context, orgID uuid.UUID, now, seenSince time.Time) ([]ScannerControllerRow, error) {
+	rows, err := q.db.Query(ctx, listStandingScannerControllers, orgID, now, seenSince)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +150,7 @@ func (q *Queries) ListStandingScannerControllers(ctx context.Context, orgID uuid
 	for rows.Next() {
 		r := ScannerControllerRow{AllTiers: true}
 		if err := rows.Scan(&r.PassID, &r.Name, &r.Kind, &r.ValidFrom, &r.ValidUntil,
-			&r.MaxDevices, &r.CreatedAt, &r.Phones, &r.LastSeenAt); err != nil {
+			&r.MaxDevices, &r.CreatedAt, &r.Phones, &r.RecentPhones, &r.LastSeenAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -153,7 +160,7 @@ func (q *Queries) ListStandingScannerControllers(ctx context.Context, orgID uuid
 
 const countScannerOrganizerPhones = `-- name: CountScannerOrganizerPhones :one
 -- The connected personal phones of the people who may scan in the organization.
-SELECT count(*)
+SELECT count(*), count(*) FILTER (WHERE COALESCE(d.last_seen_at, d.created_at) > $3)
 FROM   scanner_devices d
 WHERE  d.org_id = $1
   AND  d.user_id IS NOT NULL
@@ -171,11 +178,10 @@ WHERE  d.org_id = $1
 `
 
 // CountScannerOrganizerPhones counts the connected personal phones of orgID
-// whose person may still scan there.
-func (q *Queries) CountScannerOrganizerPhones(ctx context.Context, orgID uuid.UUID, now time.Time) (int64, error) {
-	var n int64
-	err := q.db.QueryRow(ctx, countScannerOrganizerPhones, orgID, now).Scan(&n)
-	return n, err
+// whose person may still scan there; recent are the ones seen after seenSince.
+func (q *Queries) CountScannerOrganizerPhones(ctx context.Context, orgID uuid.UUID, now, seenSince time.Time) (all, recent int64, err error) {
+	err = q.db.QueryRow(ctx, countScannerOrganizerPhones, orgID, now, seenSince).Scan(&all, &recent)
+	return all, recent, err
 }
 
 // ── the letter with a pairing link ──────────────────────────────────────────

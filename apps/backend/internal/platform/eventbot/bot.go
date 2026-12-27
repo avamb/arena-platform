@@ -145,6 +145,9 @@ type Bot struct {
 	// spLocks serializes the presses of the controller-pass wizard per person,
 	// so a double tap on "sp:d:<n>" makes one pass, not two.
 	spLocks keyedMutex
+	// spPaired remembers when a person last got the link of their own phone
+	// (spPairKey -> time.Time), so a double tap makes one code.
+	spPaired sync.Map
 	// serial runs one account's updates one at a time, in order (serial.go).
 	serial *userSerial
 	// route handles one admitted update inside its sender's turn; tests

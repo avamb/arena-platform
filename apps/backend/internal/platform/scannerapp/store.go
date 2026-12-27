@@ -351,7 +351,7 @@ func CreatePass(ctx context.Context, db TxDB, params CreatePassParams, now time.
 	if label == "" || len([]rune(label)) > MaxLabelLen || len([]rune(controller)) > MaxLabelLen || params.MaxDevices < 1 || params.MaxDevices > 1<<20 {
 		return uuid.Nil, ErrInvalidPass
 	}
-	if namesAddress(controller) {
+	if NamesAddress(controller) {
 		return uuid.Nil, ErrInvalidName
 	}
 	switch kind {

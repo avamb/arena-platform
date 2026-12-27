@@ -369,6 +369,7 @@ func (b *Bot) spRoute(ctx context.Context, chatID int64, msgID int, from *models
 	case "me":
 		b.spShowApp(ctx, chatID, e, id, "")
 	case "pc":
+		defer b.spLock(from.ID)()
 		b.spPairMyPhone(ctx, chatID, e, id, jwt)
 	case "md":
 		b.spShowMyDevices(ctx, chatID, e, id, jwt, "")

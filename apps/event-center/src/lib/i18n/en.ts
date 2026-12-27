@@ -61,6 +61,7 @@ export const en = {
   "controllers.newLink": "New link",
   "controllers.newLink.title": "Make a new link?",
   "controllers.newLink.explain": "The old link stops working.",
+  "controllers.newLink.explainOff": "This controller is turned off. A new link turns the controller on again. The old link and the previous phone do not work any more.",
   "controllers.newLink.confirm": "Make new link",
   "controllers.newLink.replace": "Replace the connected phone",
   "controllers.newLink.replaceHint": "The old phone checks tickets until the new one connects. After that it can only send the checks it made without internet, for 24 hours.",

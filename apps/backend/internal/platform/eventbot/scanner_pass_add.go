@@ -19,6 +19,8 @@ import (
 	tgbot "github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 	"github.com/google/uuid"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/scannerapp"
 )
 
 // ─── what for ─────────────────────────────────────────────────────────────────
@@ -175,7 +177,7 @@ func parseScannerPassName(raw string) (string, string) {
 		return "", "bot.scan.err_label_long"
 	}
 	// The name goes into a letter; the API refuses a web address in it.
-	if l := strings.ToLower(s); strings.Contains(l, "://") || strings.Contains(l, "www.") {
+	if scannerapp.NamesAddress(s) {
 		return "", "bot.scan.err_label_link"
 	}
 	return s, ""

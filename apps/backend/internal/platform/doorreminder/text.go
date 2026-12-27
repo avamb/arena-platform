@@ -25,7 +25,7 @@ const (
 	maxVenueRunes  = 60
 	maxNameRunes   = 80
 	maxButtonRunes = 40
-	spareFrom      = 2 // with fewer phones the message advises a spare one
+	spareFrom      = 2 // with fewer phones seen lately the message advises a spare one
 )
 
 // The texts. The ones of the controllers' screens of the bot are shared, so a
@@ -118,7 +118,7 @@ func (t texts) text(locale string, m message, names int) string {
 	}
 	spare := false
 	for i, d := range m.Dates {
-		spare = spare || d.PhonesConnected < spareFrom
+		spare = spare || d.PhonesRecent < spareFrom
 		if i >= maxDates {
 			continue
 		}

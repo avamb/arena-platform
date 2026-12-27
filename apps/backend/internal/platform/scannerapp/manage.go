@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -271,11 +272,16 @@ type UpdatePassParams struct {
 	Now time.Time
 }
 
-// namesAddress reports a web address in the name of a controller. The name
+// bareDomain is "evil.com": at least two ASCII characters, a dot without
+// spaces and a common ending. The list is short on purpose, so that a name
+// written with dots ("J.R. Smith", "Anna B.") is never taken for an address.
+var bareDomain = regexp.MustCompile(`(?i)\b[a-z0-9-]{2,}\.(com|net|org|info|biz|io|co|me|app|dev|site|online|shop|store|xyz|top|club|live|link|page|pro|eu|es|fr|it|pl|cz|uk|ua|ru|us|ly|gg|tv|cc)\b`)
+
+// NamesAddress reports a web address in the name of a controller. The name
 // goes into a letter arena sends, and it must not carry somebody's link.
-func namesAddress(name string) bool {
+func NamesAddress(name string) bool {
 	n := strings.ToLower(name)
-	return strings.Contains(n, "://") || strings.Contains(n, "www.")
+	return strings.Contains(n, "://") || strings.Contains(n, "www.") || bareDomain.MatchString(n)
 }
 
 // UpdatePass changes a pass of orgID in ONE nested transaction under the
@@ -306,7 +312,7 @@ func UpdatePass(ctx context.Context, db TxDB, p UpdatePassParams) (revoked []uui
 		if c == "" || len([]rune(c)) > MaxLabelLen {
 			return nil, ErrInvalidPass
 		}
-		if namesAddress(c) {
+		if NamesAddress(c) {
 			return nil, ErrInvalidName
 		}
 		controller = &c

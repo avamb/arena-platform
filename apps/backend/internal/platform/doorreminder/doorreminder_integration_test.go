@@ -352,6 +352,80 @@ func TestReminder_SoonStaysPerDate(t *testing.T) {
 	f.want(chat, 2, "the second date")
 }
 
+// Two halls opening an hour apart make one message; the date held back is told
+// later when it still has no phone.
+func TestReminder_SoonOncePerThreeHours(t *testing.T) {
+	f := newFix(t)
+	o, other := f.org("Org"), f.org("Other")
+	user, chat := f.member(o, "org_admin", "en")
+	f.exec(`INSERT INTO memberships (user_id, org_id, role, status) VALUES ($1, $2, 'organizer', 'active')`, user, other.id)
+	f.date(o, 170*time.Minute, true)
+	f.date(o, 175*time.Minute, true)
+	f.run(false)
+	if got := f.want(chat, 1, "first")[0]; strings.Count(got, "<b>Show</b>") != 2 {
+		t.Fatalf("both dates in the window:\n%s", got)
+	}
+	f.now = f.now.Add(time.Hour)
+	f.date(o, 170*time.Minute, true)
+	f.run(false)
+	f.want(chat, 1, "an hour later")
+	if n := f.claims(user); n != 2 {
+		t.Fatalf("%d claims: the date held back must not be claimed", n)
+	}
+	f.date(other, 170*time.Minute, true)
+	f.run(false)
+	f.want(chat, 2, "another organization")
+	f.now = f.now.Add(2 * time.Hour) // 3 hours after the first; 50 minutes left
+	f.run(false)
+	if got := f.want(chat, 3, "the date held back")[2]; strings.Count(got, "<b>Show</b>") != 1 {
+		t.Fatalf("only the untold date:\n%s", got)
+	}
+}
+
+// A phone not seen for a month may be lost: it neither silences "soon" nor
+// counts as the spare one.
+func TestReminder_PhonesNotSeenForAMonthDoNotCount(t *testing.T) {
+	f := newFix(t)
+	seen := func(o org, days int) {
+		f.exec(`UPDATE scanner_devices SET created_at = $2::timestamptz - interval '90 days', last_seen_at = $2::timestamptz - make_interval(days => $3)
+		        WHERE org_id = $1`, o.id, f.now, days)
+	}
+	lost, used, fresh := f.org("Lost"), f.org("Used"), f.org("Fresh")
+	_, lostChat := f.member(lost, "org_admin", "en")
+	_, usedChat := f.member(used, "org_admin", "en")
+	_, freshChat := f.member(fresh, "org_admin", "en")
+	for _, o := range []org{lost, used, fresh} {
+		f.date(o, 2*time.Hour, true)
+		f.standing(o, "Olga")
+	}
+	seen(lost, 31)
+	seen(used, 29)
+	f.exec(`UPDATE scanner_devices SET last_seen_at = NULL, created_at = $2 WHERE org_id = $1`, fresh.id, f.now)
+	f.run(false)
+	f.want(lostChat, 1, "the phone was not seen for a month")
+	f.want(usedChat, 0, "seen lately")
+	f.want(freshChat, 0, "never seen, just paired")
+
+	two, stale := f.org("Two"), f.org("Stale")
+	_, twoChat := f.member(two, "org_admin", "en")
+	_, staleChat := f.member(stale, "org_admin", "en")
+	for _, o := range []org{two, stale} {
+		f.date(o, 22*time.Hour, true)
+		f.standing(o, "Olga")
+		f.standing(o, "Ivan")
+	}
+	seen(two, 1)
+	seen(stale, 31)
+	f.run(false)
+	advise := f.job.texts.t("en", keyAdvice, nil)
+	if got := f.want(twoChat, 1, "day")[0]; strings.Contains(got, advise) {
+		t.Fatalf("two phones in use need no advice:\n%s", got)
+	}
+	if got := f.want(staleChat, 1, "day")[0]; !strings.Contains(got, advise) {
+		t.Fatalf("no advice:\n%s", got)
+	}
+}
+
 func TestReminder_MovedDateRemindsAgain(t *testing.T) {
 	f := newFix(t)
 	o := f.org("Org")

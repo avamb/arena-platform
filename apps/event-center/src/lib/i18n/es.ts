@@ -61,6 +61,7 @@ export const es: Record<MessageKey, string> = {
   "controllers.newLink": "Nuevo enlace",
   "controllers.newLink.title": "¿Crear un enlace nuevo?",
   "controllers.newLink.explain": "El enlace anterior dejará de funcionar.",
+  "controllers.newLink.explainOff": "Este controlador está desactivado. Un enlace nuevo lo activa de nuevo. El enlace y el teléfono anteriores ya no funcionarán.",
   "controllers.newLink.confirm": "Crear enlace",
   "controllers.newLink.replace": "Sustituir el teléfono conectado",
   "controllers.newLink.replaceHint": "El teléfono anterior comprueba entradas hasta que se conecte el nuevo. Después solo puede enviar, durante 24 horas, las comprobaciones hechas sin internet.",

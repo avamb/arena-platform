@@ -60,6 +60,7 @@ export const uk: Record<MessageKey, string> = {
   "controllers.newLink": "Нове посилання",
   "controllers.newLink.title": "Зробити нове посилання?",
   "controllers.newLink.explain": "Старе посилання перестане працювати.",
+  "controllers.newLink.explainOff": "Контролера вимкнено. Нове посилання знову ввімкне його. Старе посилання й попередній телефон більше не запрацюють.",
   "controllers.newLink.confirm": "Зробити посилання",
   "controllers.newLink.replace": "Замінити підключений телефон",
   "controllers.newLink.replaceHint": "Старий телефон перевіряє квитки, доки не підключиться новий. Після цього він може лише надіслати перевірки, зроблені без інтернету, протягом 24 годин.",

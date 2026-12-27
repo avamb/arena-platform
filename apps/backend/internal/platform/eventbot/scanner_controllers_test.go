@@ -90,6 +90,9 @@ func (a *ctlAPI) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.WriteHeader(http.StatusAccepted)
+	case strings.HasPrefix(r.URL.Path, org) && strings.Contains(r.URL.Path, "pairing"):
+		w.WriteHeader(http.StatusCreated)
+		reply(link)
 	case r.URL.Path == org+"/scanner/events/"+a.event.String()+"/privacy":
 		reply(map[string]bool{"enabled": false})
 	default:
@@ -578,6 +581,27 @@ func TestControllers_SuperadminSeesButCannotPairOwnPhone(t *testing.T) {
 	r.press("sp:pc")
 	if text, _ := r.screen(); !strings.Contains(text, "администратор платформы") || len(r.api.writes()) != 0 {
 		t.Fatalf("explain, make no code: %s", text)
+	}
+}
+
+func TestControllers_ConnectPhoneTwiceMakesOneCode(t *testing.T) {
+	r := newCtlRun(t, 1)
+	r.id.Link.UserID = uuid.New()
+	kind, arg, _ := strings.Cut(strings.TrimPrefix(doorbutton.ConnectPhone(r.api.org), "sp:"), ":")
+	press := func() { r.b.spReminder(context.Background(), 42, 7, r.from, r.id, "jwt", kind, arg) }
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); press() }()
+	}
+	wg.Wait()
+	if n := len(r.api.writes()); n != 1 {
+		t.Fatalf("%d codes, want 1", n)
+	}
+	r.b.spPaired.Store(spPairKey{42, r.api.org}, time.Now().Add(-spPairAgain))
+	press()
+	if n := len(r.api.writes()); n != 2 {
+		t.Fatalf("%d codes, want 2: later it is a new wish", n)
 	}
 }
 

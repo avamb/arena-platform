@@ -61,6 +61,7 @@ export const ru: Record<MessageKey, string> = {
   "controllers.newLink": "Новая ссылка",
   "controllers.newLink.title": "Сделать новую ссылку?",
   "controllers.newLink.explain": "Старая ссылка перестанет работать.",
+  "controllers.newLink.explainOff": "Контролёр выключен. Новая ссылка снова включит его. Старая ссылка и прежний телефон больше не заработают.",
   "controllers.newLink.confirm": "Сделать ссылку",
   "controllers.newLink.replace": "Заменить подключённый телефон",
   "controllers.newLink.replaceHint": "Старый телефон проверяет билеты, пока не подключится новый. После этого он может только отправить проверки, сделанные без интернета, в течение 24 часов.",
