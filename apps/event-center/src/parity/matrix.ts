@@ -595,6 +595,38 @@ export const PARITY: readonly ParityRow[] = [
   },
   {
     area: "Мероприятия",
+    fn: "Контролёры на входе: список и добавление",
+    bot: "scanner_passes.go, раздел «Контролёры»",
+    web: "R4",
+    // Спека 75
+    ready: { twin: "live/controllers.spec.ts" },
+    routes: [`GET ${O}/scanner-overview`, `POST ${O}/scanner/passes`],
+    note: "Ближайшие даты с именами контролёров и числом подключённых телефонов, отдельный список постоянных контролёров. Добавление: только имя, для постоянного ещё срок. Тот же блок на странице мероприятия. Право `scanner_pass.manage`.",
+  },
+  {
+    area: "Мероприятия",
+    fn: "Ссылка контролёра: отправить и выпустить новую",
+    bot: "scanner_passes.go, экран контролёра",
+    web: "R4",
+    ready: { twin: "live/controllers.spec.ts" },
+    routes: [`POST ${O}/scanner/passes/{pass_id}/link`, `POST ${O}/scanner/passes/{pass_id}/send-email`],
+    note: "Ссылка показывается один раз: копирование, QR, Telegram, WhatsApp, письмо. Новая ссылка может заменить подключённый телефон: старый работает, пока не подключится новый.",
+  },
+  {
+    area: "Мероприятия",
+    fn: "Настройка и отключение контролёра",
+    bot: "scanner_passes.go, «Настроить», «Отключить»",
+    web: "R4",
+    ready: { twin: "live/controllers.spec.ts" },
+    routes: [
+      `GET ${O}/scanner/passes/{pass_id}`,
+      `PATCH ${O}/scanner/passes/{pass_id}`,
+      `DELETE ${O}/scanner/passes/{pass_id}`,
+    ],
+    note: "Даты, категории, срок, имена гостей. Отключение с подтверждением. Секторы зала меняют только в боте.",
+  },
+  {
+    area: "Мероприятия",
     fn: "Конфиденциальность на входе",
     bot: "scanner_passes.go, кнопка в разделе «Контролёры»",
     web: "R4",

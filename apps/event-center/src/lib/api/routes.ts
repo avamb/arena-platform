@@ -223,6 +223,14 @@ export const API = {
   posterFacts: { method: "POST", path: "/v1/organizations/{org_id}/media/{media_id}/poster-facts" },
   // Spec 59: reads the organizer's OWN event page on the server (egress-guarded) into hints.
   eventPageFacts: { method: "POST", path: "/v1/organizations/{org_id}/event-page-facts" },
+  // Spec 75: door controllers (passes of the ticket scanner).
+  scannerOverview: { method: "GET", path: "/v1/organizations/{org_id}/scanner-overview" },
+  scannerPassCreate: { method: "POST", path: "/v1/organizations/{org_id}/scanner/passes" },
+  scannerPass: { method: "GET", path: "/v1/organizations/{org_id}/scanner/passes/{pass_id}" },
+  scannerPassUpdate: { method: "PATCH", path: "/v1/organizations/{org_id}/scanner/passes/{pass_id}" },
+  scannerPassOff: { method: "DELETE", path: "/v1/organizations/{org_id}/scanner/passes/{pass_id}" },
+  scannerPassLink: { method: "POST", path: "/v1/organizations/{org_id}/scanner/passes/{pass_id}/link" },
+  scannerPassEmail: { method: "POST", path: "/v1/organizations/{org_id}/scanner/passes/{pass_id}/send-email" },
   scannerPrivacy: { method: "GET", path: "/v1/organizations/{org_id}/scanner/events/{event_id}/privacy" },
   scannerPrivacySave: { method: "PUT", path: "/v1/organizations/{org_id}/scanner/events/{event_id}/privacy" },
   eventUpdate: { method: "PATCH", path: "/v1/organizations/{org_id}/events/{id}" },
