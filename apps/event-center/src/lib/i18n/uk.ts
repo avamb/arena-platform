@@ -4412,6 +4412,8 @@ export const uk: Record<MessageKey, string> = {
   "firstSteps.payments": "Підключіть платежі",
   "firstSteps.event": "Додайте перший захід",
   "firstSteps.salesLink": "Отримайте посилання для продажу",
+  "firstSteps.reminder.missing": "Заповніть дані організації: {fields}.",
+  "firstSteps.reminder.general": "Заповніть дані організації, щоб покупці бачили, хто продає квитки.",
   "entrance.title": "Вхід на захід",
   "entrance.intro": "Користуйтеся цією сторінкою в день заходу. Вона показує, як перевіряти квитки та де знайти список гостей.",
   "entrance.scanner.title": "Сканер квитків",

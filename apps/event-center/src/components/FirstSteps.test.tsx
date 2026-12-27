@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
  * The "First steps" card of the events list: four open steps, partly done,
- * complete (no card), a failed read (no card) and the two-step manager.
+ * complete (no card), a failed read (no card), the two-step manager and the
+ * organization data reminder of an organization that started working.
  */
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -10,7 +11,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { I18nProvider } from "@/lib/i18n";
 import type { GettingStarted } from "@/lib/api/types";
-import { FirstSteps, firstStepsShown } from "@/components/FirstSteps";
+import { FirstSteps, firstStepsView } from "@/components/FirstSteps";
 
 // A plain function, not vi.fn: a spy that returns a rejected promise leaves an unhandled rejection of its own.
 const read: { answer: () => Promise<GettingStarted> } = { answer: () => Promise.reject(new Error("no answer set")) };
@@ -20,7 +21,15 @@ const fetchGettingStarted = {
     throw new Error("boom");
   }),
 };
-vi.mock("@/lib/api/endpoints", () => ({ fetchGettingStarted: () => read.answer() }));
+const seller: { missing: string[] | null; calls: number } = { missing: null, calls: 0 };
+vi.mock("@/lib/api/endpoints", () => ({
+  fetchGettingStarted: () => read.answer(),
+  fetchSellerProfile: async () => {
+    seller.calls++;
+    if (seller.missing === null) throw new Error("boom");
+    return { missing: seller.missing };
+  },
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 window.scrollTo = () => undefined;
@@ -65,7 +74,13 @@ const card = (el: HTMLElement) => el.querySelector('[data-testid="first-steps"]'
 const linkOf = (el: HTMLElement, key: Key) => el.querySelector(`a[data-testid="first-step-${key}"]`) as HTMLAnchorElement | null;
 
 
-beforeEach(() => vi.stubEnv("VITE_FEATURE_WIZARD", "1"));
+const reminder = (el: HTMLElement) => el.querySelector('[data-testid="org-data-reminder"]');
+
+beforeEach(() => {
+  vi.stubEnv("VITE_FEATURE_WIZARD", "1");
+  seller.missing = null;
+  seller.calls = 0;
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -76,13 +91,21 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-describe("firstStepsShown", () => {
+describe("firstStepsView", () => {
   it("needs a read that worked, steps, and not all done", () => {
-    expect(firstStepsShown(undefined)).toBe(false);
-    expect(firstStepsShown({ complete: true, steps: [] })).toBe(false);
-    expect(firstStepsShown({ complete: false, steps: [] })).toBe(false);
-    expect(firstStepsShown(state({ org_data: true, payments: true, event: true, sales_link: true }))).toBe(false);
-    expect(firstStepsShown(state({}))).toBe(true);
+    expect(firstStepsView(undefined)).toBe("none");
+    expect(firstStepsView({ complete: true, steps: [] })).toBe("none");
+    expect(firstStepsView({ complete: false, steps: [] })).toBe("none");
+    expect(firstStepsView(state({ org_data: true, payments: true, event: true, sales_link: true }))).toBe("none");
+    expect(firstStepsView(state({}))).toBe("card");
+  });
+
+  it("drops the card once there is an event and payments, or no payments step", () => {
+    expect(firstStepsView(state({ payments: true, event: true }))).toBe("orgDataReminder");
+    expect(firstStepsView(state({ org_data: true, payments: true, event: true }))).toBe("none");
+    expect(firstStepsView(state({ event: true }, ["event", "sales_link"]))).toBe("none");
+    expect(firstStepsView(state({ org_data: true, event: true }))).toBe("card");
+    expect(firstStepsView(state({ org_data: true, payments: true }))).toBe("card");
   });
 });
 
@@ -149,12 +172,55 @@ describe("FirstSteps", () => {
   });
 
   it("shows only the steps the server lists, for a manager with two", async () => {
-    fetchGettingStarted.resolves(state({ event: true }, ["event", "sales_link"]));
+    fetchGettingStarted.resolves(state({ sales_link: true }, ["event", "sales_link"]));
     const el = await mountCard();
     expect(el.querySelector('[data-testid="first-steps-progress"]')?.textContent).toBe("1 of 2 done");
     expect(el.querySelectorAll("li")).toHaveLength(2);
     expect(linkOf(el, "org_data")).toBeNull();
     expect(linkOf(el, "payments")).toBeNull();
-    expect(linkOf(el, "sales_link")).not.toBeNull();
+    expect(linkOf(el, "event")).not.toBeNull();
+    expect(seller.calls).toBe(0);
+  });
+
+  it("names the missing fields when the organization works but its data is not filled", async () => {
+    seller.missing = ["tax_id", "address_city"];
+    fetchGettingStarted.resolves(state({ payments: true, event: true }));
+    const el = await mountCard();
+    expect(card(el)).toBeNull();
+    expect(reminder(el)?.textContent).toBe(
+      "Fill in the organization data. Missing: tax number, city of the legal address. Organization data",
+    );
+    expect(reminder(el)?.querySelector("a")?.getAttribute("href")).toBe("/o/org1/org-data");
+  });
+
+  it.each([
+    ["the profile read fails", null],
+    ["the profile lists nothing", [] as string[]],
+  ])("reminds with the general text when %s", async (_name, missing) => {
+    seller.missing = missing;
+    fetchGettingStarted.resolves(state({ payments: true, event: true }));
+    const el = await mountCard();
+    expect(reminder(el)?.textContent).toContain("Fill in the organization data so that buyers can see who sells the tickets.");
+    expect(card(el)).toBeNull();
+  });
+
+  it("shows nothing when only the sales link is open", async () => {
+    fetchGettingStarted.resolves(state({ org_data: true, payments: true, event: true }));
+    const el = await mountCard();
+    expect(el.textContent).toBe("");
+    expect(seller.calls).toBe(0);
+  });
+
+  it("shows nothing to a manager without a payments step once there is an event", async () => {
+    fetchGettingStarted.resolves(state({ event: true }, ["event", "sales_link"]));
+    const el = await mountCard();
+    expect(el.textContent).toBe("");
+  });
+
+  it("keeps the card while there is an event but no payments", async () => {
+    fetchGettingStarted.resolves(state({ org_data: true, event: true, sales_link: true }));
+    const el = await mountCard();
+    expect(linkOf(el, "payments")).not.toBeNull();
+    expect(reminder(el)).toBeNull();
   });
 });

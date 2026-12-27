@@ -7630,6 +7630,9 @@ other = "<b>Payments from buyers</b>\nI cannot read the payment status at this t
 ["bot.mn.steps_title"]
 other = "<b>First steps</b>: {{.Done}} of {{.Total}} done"
 
+["bot.mn.org_data_reminder"]
+other = "⚠️ Fill in the organization data so that buyers can see who sells the tickets."
+
 ["bot.mn.step_org_data"]
 other = "Organization data"
 

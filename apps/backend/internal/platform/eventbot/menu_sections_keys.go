@@ -12,7 +12,7 @@ var menuSectionKeys = []string{
 	"bot.mn.meta_ok", "bot.mn.meta_off", "bot.mn.meta_error", "bot.mn.meta_btn",
 	"bot.mn.invite_run_btn",
 	"bot.mn.ads_btn", "bot.mn.ads_title",
-	"bot.mn.steps_title",
+	"bot.mn.steps_title", "bot.mn.org_data_reminder",
 	"bot.mn.step_org_data", "bot.mn.step_payments", "bot.mn.step_event", "bot.mn.step_sales_link",
 	"bot.mn.step_org_data_btn", "bot.mn.step_payments_btn", "bot.mn.step_event_btn", "bot.mn.step_sales_link_btn",
 }
