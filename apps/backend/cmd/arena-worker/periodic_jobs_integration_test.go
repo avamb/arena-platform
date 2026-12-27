@@ -79,6 +79,7 @@ func TestPeriodicJobs_SurviveFailures(t *testing.T) {
 	sales := buildSalesNotifier(pool, cfg, lg)
 	registerEventWatchHandler(reg, pool, cfg, sales, lg)
 	reg.Register(scanreport.JobType, scanreport.New(scanreport.Options{Pool: pool, Announcer: sales, Logger: lg, Interval: scanreport.DefaultInterval}).Handler())
+	registerDoorReminderHandler(reg, pool, cfg, lg)
 	registerSalesAlertWatch(reg, pool, sales, lg)
 	registerContactFormHandler(reg, pool, cfg, sales, ops, lg)
 	registerOnboardingHandlers(reg, pool, cfg, ops, lg)

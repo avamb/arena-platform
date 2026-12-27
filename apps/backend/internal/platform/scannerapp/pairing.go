@@ -328,6 +328,7 @@ func Pair(ctx context.Context, db TxDB, p PairParams, now time.Time) (PairResult
 				controller = strings.TrimSpace(*ps.ControllerName)
 			}
 			ins.PassID, ins.ControllerName = c.PassID, controller
+			ins.RefreshExpiresAt = now.Add(refreshTTL(&ps.Kind))
 			d.PassID, d.Kind, d.ControllerName = c.PassID, KindPass, controller
 		default:
 			return ErrCodeNotFound

@@ -312,6 +312,7 @@ func run() error {
 	registry.Register(scanreport.JobType, scanreport.New(scanreport.Options{
 		Pool: pool.Pool, Announcer: salesNotifier, Logger: logger, Interval: scanreport.DefaultInterval,
 	}).Handler())
+	registerDoorReminderHandler(registry, pool.Pool, cfg, logger)
 	registerSalesAlertWatch(registry, pool.Pool, salesNotifier, logger)
 	registerContactFormHandler(registry, pool.Pool, cfg, salesNotifier, opsNotifier, logger)
 	registerOnboardingHandlers(registry, pool.Pool, cfg, opsNotifier, logger)

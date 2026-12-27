@@ -9502,3 +9502,39 @@ other = "Хто перевіряє квитки на вході цього за�
 
 ["bot.hp.i.sd.controllers"]
 other = "Люди, які перевіряють квитки: разові на дату та постійні на всі заходи. Тут додають контролера, надсилають посилання та вимикають."
+
+["bot.doorrem.title_day"]
+other = "🛂 <b>До входу менше доби. Хто перевіряє квитки?</b>"
+
+["bot.doorrem.title_soon"]
+other = "🔴 <b>До входу менше трьох годин, а телефон для перевірки квитків не підключено.</b>"
+
+["bot.doorrem.org"]
+other = "Організація: {{.Name}}"
+
+["bot.doorrem.date"]
+other = "<b>{{.Name}}</b>\n{{.When}}{{if .Doors}}, вхід з {{.Doors}}{{end}}{{if .Venue}} · {{.Venue}}{{end}}"
+
+["bot.doorrem.phones"]
+other = "📱 Підключено телефонів: {{.N}}"
+
+["bot.doorrem.none"]
+other = "Контролерів на цю дату не додано."
+
+["bot.doorrem.more"]
+other = "…і ще {{.N}}"
+
+["bot.doorrem.more_dates"]
+other = "…і ще дат: {{.N}}. Усі вони є в розділі «Контролери»."
+
+["bot.doorrem.standing_head"]
+other = "<b>Постійні контролери</b> (перевіряють усі заходи)"
+
+["bot.doorrem.standing_note"]
+other = "Хтось із них у вас більше не працює? Вимкніть його в розділі «Контролери»."
+
+["bot.doorrem.soon_hint"]
+other = "Відкрийте посилання контролера на його телефоні або підключіть свій телефон."
+
+["bot.doorrem.add_date_btn"]
+other = "➕ Контролер: {{.When}} · {{.Name}}"

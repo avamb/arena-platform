@@ -16,6 +16,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/http/openapi"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/doorbutton"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/i18n"
 )
 
@@ -300,7 +301,7 @@ func TestControllers_PermanentTermAndOwnDate(t *testing.T) {
 	r.typed("Olga")
 	r.press("sp:u:3")
 	until, err := time.Parse(time.RFC3339, r.api.writes()[0].body["valid_until"].(string))
-	if err != nil || until.Sub(time.Now()) < 85*24*time.Hour || until.Sub(time.Now()) > 93*24*time.Hour {
+	if err != nil || time.Until(until) < 85*24*time.Hour || time.Until(until) > 93*24*time.Hour {
 		t.Fatalf("3 months: %v %v", until, err)
 	}
 }
@@ -509,7 +510,7 @@ func TestControllers_SuperadminSeesButCannotPairOwnPhone(t *testing.T) {
 
 func TestControllers_ReminderCallbacks(t *testing.T) {
 	org, session := uuid.New(), uuid.New()
-	for _, data := range []string{ControllersCallback(org), AddControllerCallback(org, session), ConnectPhoneCallback(org)} {
+	for _, data := range []string{doorbutton.Controllers(org), doorbutton.AddController(org, session), doorbutton.ConnectPhone(org)} {
 		if len(data) > 64 {
 			t.Errorf("%d bytes: %s", len(data), data)
 		}
@@ -519,7 +520,7 @@ func TestControllers_ReminderCallbacks(t *testing.T) {
 	other := Membership{OrgID: uuid.New(), Role: membershipRoleOwner}
 	r.id.Memberships = append(r.id.Memberships, other)
 	r.id.Current = &other
-	data := AddControllerCallback(r.api.org, r.api.sessions[0])
+	data := doorbutton.AddController(r.api.org, r.api.sessions[0])
 	kind, arg, _ := strings.Cut(strings.TrimPrefix(data, "sp:"), ":")
 	r.b.spReminder(context.Background(), 42, 7, r.from, r.id, "jwt", kind, arg)
 	if r.id.Current.OrgID != r.api.org || !r.has("sp:nd:"+r.api.sessions[0].String()) {
@@ -527,7 +528,7 @@ func TestControllers_ReminderCallbacks(t *testing.T) {
 	}
 	r.id.Current = &other
 	r.id.Memberships = []Membership{other}
-	kind, arg, _ = strings.Cut(strings.TrimPrefix(ControllersCallback(r.api.org), "sp:"), ":")
+	kind, arg, _ = strings.Cut(strings.TrimPrefix(doorbutton.Controllers(r.api.org), "sp:"), ":")
 	r.b.spReminder(context.Background(), 42, 7, r.from, r.id, "jwt", kind, arg)
 	if r.id.Current.OrgID != other.OrgID || r.has("sp:add") {
 		t.Fatal("a stranger to the organization gets a refusal")

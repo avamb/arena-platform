@@ -137,7 +137,7 @@ func Refresh(ctx context.Context, db TxDB, raw string, now time.Time) (RefreshRe
 		}
 		rot := gen.RotateScannerDeviceTokensParams{
 			ID: row.ID, AccessTokenHash: accessHash, AccessExpiresAt: accessExp,
-			RefreshTokenHash: refreshHash, RefreshExpiresAt: now.Add(RefreshTokenTTL),
+			RefreshTokenHash: refreshHash, RefreshExpiresAt: now.Add(refreshTTL(row.PassKind)),
 			PrevRefreshTokenHash: prev, RefreshedAt: now,
 		}
 		if err := q.RotateScannerDeviceTokens(ctx, rot); err != nil {

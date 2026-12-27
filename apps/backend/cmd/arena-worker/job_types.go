@@ -20,6 +20,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/conversions"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/disputes"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/doorreminder"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventwatch"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/guestlist"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/guestlistteam"
@@ -66,6 +67,7 @@ func periodicJobTypes(cfg *config.Config) []string {
 		conversions.JobType,
 		delivery.JobTypeRedeliverSweep,
 		disputes.JobWatch,
+		doorreminder.JobType,
 		eventwatch.JobType,
 		guestlist.JobType,
 		guestlistteam.JobType,

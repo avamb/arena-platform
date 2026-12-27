@@ -354,3 +354,56 @@ func TestReplacingPassCode_LiveDB(t *testing.T) {
 		t.Errorf("revoke reason = %q, %v", reason, err)
 	}
 }
+
+// A permanent controller's phone may lie unused between two events; revoking
+// still cuts it off at once.
+func TestStandingPass_IdlePhoneKeepsItsConnection_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newOrg(t, pool)
+	idle := now.Add(60 * 24 * time.Hour)
+	expired := func(t *testing.T, r scannerapp.PairResult, at time.Time) {
+		t.Helper()
+		var re *scannerapp.RevokedError
+		if _, err := scannerapp.Refresh(ctx, pool, r.RefreshToken, at); !errors.As(err, &re) || re.Reason != scannerapp.ReasonRefreshExpired {
+			t.Fatalf("Refresh = %v, want refresh_expired", err)
+		}
+	}
+
+	pass, phone := standingPass(t, pool, f.org, nil, now)
+	if !phone.RefreshExpiresAt.Equal(now.Add(scannerapp.StandingRefreshTokenTTL)) {
+		t.Fatalf("paired until %v", phone.RefreshExpiresAt)
+	}
+	ov, err := scannerapp.ReadOverview(ctx, pool, f.org, nil, idle)
+	if err != nil || len(ov.Standing) != 1 || ov.Standing[0].PhonesConnected != 1 {
+		t.Fatalf("overview after 60 days = %+v, %v", ov.Standing, err)
+	}
+	next, err := scannerapp.Refresh(ctx, pool, phone.RefreshToken, idle)
+	if err != nil {
+		t.Fatalf("Refresh after 60 idle days: %v", err)
+	}
+	if !next.RefreshExpiresAt.Equal(idle.Add(scannerapp.StandingRefreshTokenTTL)) || !next.AccessExpiresAt.Equal(idle.Add(scannerapp.AccessTokenTTL)) {
+		t.Fatalf("renewed = %+v", next)
+	}
+	if _, err := scannerapp.DisablePass(ctx, pool, f.org, pass, nil, idle); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := scannerapp.Authenticate(ctx, pool, next.AccessToken, idle); err == nil && d.State == scannerapp.StateActive {
+		t.Fatal("a turned off pass still checks tickets")
+	}
+
+	_, late := standingPass(t, pool, f.org, nil, now)
+	expired(t, late, now.Add(scannerapp.StandingRefreshTokenTTL))
+
+	_, code := standardPass(t, pool, f, "Gate", now, idle.Add(24*time.Hour), 1, now)
+	standard, err := scannerapp.Pair(ctx, pool, pairParams(code), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !standard.RefreshExpiresAt.Equal(now.Add(scannerapp.RefreshTokenTTL)) {
+		t.Fatalf("standard phone until %v", standard.RefreshExpiresAt)
+	}
+	expired(t, standard, idle)
+	expired(t, pairOrganizer(t, pool, f.org, organizer(t, pool, f.org), now), idle)
+}

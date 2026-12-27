@@ -9318,3 +9318,39 @@ other = "Quién escanea las entradas de este evento. Añade un controlador y env
 
 ["bot.hp.i.sd.controllers"]
 other = "Las personas que escanean entradas: puntuales para una fecha y permanentes para todos los eventos. Añade, envía el enlace y desactiva."
+
+["bot.doorrem.title_day"]
+other = "🛂 <b>Faltan menos de 24 horas para abrir puertas. ¿Quién controla las entradas?</b>"
+
+["bot.doorrem.title_soon"]
+other = "🔴 <b>Faltan menos de 3 horas para abrir puertas y no hay ningún teléfono conectado para controlar las entradas.</b>"
+
+["bot.doorrem.org"]
+other = "Organización: {{.Name}}"
+
+["bot.doorrem.date"]
+other = "<b>{{.Name}}</b>\n{{.When}}{{if .Doors}}, puertas {{.Doors}}{{end}}{{if .Venue}} · {{.Venue}}{{end}}"
+
+["bot.doorrem.phones"]
+other = "📱 Teléfonos conectados: {{.N}}"
+
+["bot.doorrem.none"]
+other = "No hay controladores añadidos para esta fecha."
+
+["bot.doorrem.more"]
+other = "…y {{.N}} más"
+
+["bot.doorrem.more_dates"]
+other = "…y {{.N}} fechas más. Están todas en «Controladores»."
+
+["bot.doorrem.standing_head"]
+other = "<b>Controladores permanentes</b> (controlan todos los eventos)"
+
+["bot.doorrem.standing_note"]
+other = "¿Alguno ya no trabaja contigo? Desactívalo en «Controladores»."
+
+["bot.doorrem.soon_hint"]
+other = "Abre el enlace del controlador en su teléfono o conecta el tuyo."
+
+["bot.doorrem.add_date_btn"]
+other = "➕ Controlador: {{.When}} · {{.Name}}"

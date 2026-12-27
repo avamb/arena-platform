@@ -37,11 +37,10 @@ package eventbot
 // The person's own phone (scanner_app_devices.go): sp:me, sp:pc, sp:md.
 //
 // The buttons of a reminder name the organization, since the person may be
-// working in another one: sp:rh, sp:ra, sp:rp (the Callback functions below).
+// working in another one: sp:rh, sp:ra, sp:rp (package doorbutton).
 
 import (
 	"context"
-	"encoding/base64"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -49,6 +48,8 @@ import (
 
 	"github.com/go-telegram/bot/models"
 	"github.com/google/uuid"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/doorbutton"
 )
 
 const scannerPassDialogKind = "scanner_pass"
@@ -136,32 +137,6 @@ func canScannerPasses(id *Identity) bool {
 	}
 	return id.Superadmin || hasOwnScanRole(id)
 }
-
-// ─── the buttons of a reminder (spec 75, section 5) ───────────────────────────
-
-// A Telegram button carries at most 64 bytes, so the two UUIDs of a reminder
-// button are written as 22 characters each.
-func spShort(id uuid.UUID) string { return base64.RawURLEncoding.EncodeToString(id[:]) }
-
-func spParseShort(s string) (uuid.UUID, bool) {
-	raw, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return uuid.Nil, false
-	}
-	id, err := uuid.FromBytes(raw)
-	return id, err == nil
-}
-
-// ControllersCallback opens the controllers screen of an organization.
-func ControllersCallback(orgID uuid.UUID) string { return "sp:rh:" + spShort(orgID) }
-
-// AddControllerCallback adds a controller for one date.
-func AddControllerCallback(orgID, sessionID uuid.UUID) string {
-	return "sp:ra:" + spShort(orgID) + ":" + spShort(sessionID)
-}
-
-// ConnectPhoneCallback makes the link of the person's own phone.
-func ConnectPhoneCallback(orgID uuid.UUID) string { return "sp:rp:" + spShort(orgID) }
 
 // ─── the dialog ───────────────────────────────────────────────────────────────
 
@@ -279,7 +254,7 @@ func (b *Bot) spLock(tg int64) func() {
 // scannerPassCallback handles every "sp:<data>" press.
 func (b *Bot) scannerPassCallback(ctx context.Context, chatID int64, msgID int, from *models.User, data string) {
 	kind, arg, _ := strings.Cut(data, ":")
-	if kind == "rh" || kind == "ra" || kind == "rp" {
+	if doorbutton.IsKind(kind) {
 		b.spReminderPress(ctx, chatID, msgID, from, kind, arg)
 		return
 	}
@@ -304,16 +279,16 @@ func (b *Bot) spReminderPress(ctx context.Context, chatID int64, msgID int, from
 // what its button says.
 func (b *Bot) spReminder(ctx context.Context, chatID int64, msgID int, from *models.User, id *Identity, jwt, kind, arg string) {
 	first, second, _ := strings.Cut(arg, ":")
-	orgID, ok := spParseShort(first)
+	orgID, ok := doorbutton.ParseID(first)
 	if !ok {
 		return
 	}
 	data := "h"
 	switch kind {
-	case "rp":
+	case doorbutton.KindConnectPhone:
 		data = "pc"
-	case "ra":
-		sessionID, ok := spParseShort(second)
+	case doorbutton.KindAddController:
+		sessionID, ok := doorbutton.ParseID(second)
 		if !ok {
 			return
 		}

@@ -9486,3 +9486,39 @@ other = "Who checks tickets at the entrance of this event. Add a controller and 
 
 ["bot.hp.i.sd.controllers"]
 other = "The people who scan tickets: one-off controllers for a date and permanent ones for every event. Add, send the link, turn off."
+
+["bot.doorrem.title_day"]
+other = "🛂 <b>The doors open in less than 24 hours. Who checks tickets?</b>"
+
+["bot.doorrem.title_soon"]
+other = "🔴 <b>The doors open in less than 3 hours, and no phone is connected to check tickets.</b>"
+
+["bot.doorrem.org"]
+other = "Organization: {{.Name}}"
+
+["bot.doorrem.date"]
+other = "<b>{{.Name}}</b>\n{{.When}}{{if .Doors}}, doors open {{.Doors}}{{end}}{{if .Venue}} · {{.Venue}}{{end}}"
+
+["bot.doorrem.phones"]
+other = "📱 Phones connected: {{.N}}"
+
+["bot.doorrem.none"]
+other = "No controllers are added for this date."
+
+["bot.doorrem.more"]
+other = "…and {{.N}} more"
+
+["bot.doorrem.more_dates"]
+other = "…and {{.N}} more dates. All of them are under “Controllers”."
+
+["bot.doorrem.standing_head"]
+other = "<b>Permanent controllers</b> (they check every event)"
+
+["bot.doorrem.standing_note"]
+other = "Does someone here no longer work with you? Turn them off under “Controllers”."
+
+["bot.doorrem.soon_hint"]
+other = "Open the controller's link on their phone, or connect your own."
+
+["bot.doorrem.add_date_btn"]
+other = "➕ Controller: {{.When}} · {{.Name}}"
