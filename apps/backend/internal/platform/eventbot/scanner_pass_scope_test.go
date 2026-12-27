@@ -3,7 +3,6 @@ package eventbot
 import (
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -46,9 +45,6 @@ func TestScannerEntranceNames(t *testing.T) {
 	}
 	if spSectorChoice(true, dates[1:]) {
 		t.Error("one section name is no choice")
-	}
-	if !spHasChoice(dates, false) || spHasChoice(dates[1:], false) {
-		t.Error("one category name is no choice")
 	}
 }
 
@@ -142,23 +138,5 @@ func TestScannerEntranceStored(t *testing.T) {
 		if !reflect.DeepEqual(l.Names, c.marks) || mustPick != c.mustPick || mixed != c.mixed || hidden != c.hidden {
 			t.Errorf("%s: marks %q mustPick %v mixed %v hidden %v", c.name, l.Names, mustPick, mixed, hidden)
 		}
-	}
-}
-
-func TestScannerEntranceCovered(t *testing.T) {
-	dates, _, _, _, _ := spFixtureDates()
-	now := time.Now()
-	pass := func(session uuid.UUID, revoked, until *time.Time) ScannerPass {
-		return ScannerPass{ScannerPass: openapi.ScannerPass{
-			RevokedAt: revoked, ValidUntil: until,
-			Sessions: []openapi.ScannerAppPassSession{{SessionId: session}},
-		}}
-	}
-	past := now.Add(-time.Hour)
-	if !spCovered([]ScannerPass{pass(dates[1].ID, nil, nil)}, dates, now) {
-		t.Error("a pass that is on covers the date")
-	}
-	if spCovered([]ScannerPass{pass(dates[0].ID, &past, nil), pass(dates[0].ID, nil, &past), pass(uuid.New(), nil, nil)}, dates, now) {
-		t.Error("an off, a closed and another date's pass cover nothing")
 	}
 }

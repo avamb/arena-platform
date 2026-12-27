@@ -276,6 +276,7 @@ var inPlaceToggles = []string{
 	"onb:m:",   // application: an option of a multiple choice
 	"gl:",      // notifications: the automatic guest list
 	"sp:c:",    // controller pass: a category or a sector of the entrance
+	"sp:t:",    // controller pass: a date
 }
 
 // inPlacePress reports the presses that may redraw their own message: a tick

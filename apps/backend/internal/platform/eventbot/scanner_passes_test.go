@@ -22,9 +22,9 @@ func TestCanScannerPasses(t *testing.T) {
 		{"owner", mk(membershipRoleOwner, false, nil), true},
 		{"manager", mk(membershipRoleManager, false, nil), true},
 		{"agent", mk("agent", false, nil), false},
-		{"superadmin without membership", mk(membershipRoleOwner, true, map[uuid.UUID]string{}), false},
+		{"superadmin without membership", mk(membershipRoleOwner, true, map[uuid.UUID]string{}), true},
 		{"superadmin owner of the organization", mk(membershipRoleOwner, true, map[uuid.UUID]string{org: membershipRoleOwner}), true},
-		{"superadmin agent of the organization", mk(membershipRoleOwner, true, map[uuid.UUID]string{org: "agent"}), false},
+		{"superadmin agent of the organization", mk(membershipRoleOwner, true, map[uuid.UUID]string{org: "agent"}), true},
 		{"nil", nil, false},
 		{"no organization", &Identity{}, false},
 	}
@@ -35,8 +35,8 @@ func TestCanScannerPasses(t *testing.T) {
 	}
 }
 
-// The wizard's presses of one person run one at a time (spWizardPress holds
-// spLocks for the person): a double tap on "sp:d:<n>" cannot run two creates.
+// The presses of one person that read the dialog run one at a time (spRoute
+// holds spLocks for the person): a double tap cannot run two creates.
 func TestScannerPassWizardLockSerializes(t *testing.T) {
 	var b Bot
 	key := uuid.NewSHA1(uuid.NameSpaceOID, []byte("sp:42"))

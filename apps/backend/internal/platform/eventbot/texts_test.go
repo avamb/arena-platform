@@ -26,6 +26,7 @@ func TestEventBot_LocaleBundleHasEveryKey(t *testing.T) {
 		"Schedule": "", "Age": "18+", "Promoter": "", "Poster": "", "Published": "", "Link": "", "Google": "", "Dist": "1", "Other": "o", "OtherKm": "1",
 		"Warnings": "", "URL": "u", "State": "s", "Text": "tx", "Until": "d", "Limit": "5", "Raw": "r", "Tickets": "t", "Letter": "l", "TicketRule": "tr", "Issued": 2, "Cancelled": 1, "Active": 1, "Min": "01.01.2026", "Max": "02.01.2026",
 		"Old": "o", "New": "n", "Contact": "c", "Letters": "", "Time": "19:30", "Now": "now", "Hours": 1, "Start": "19:30", "SalesEnd": "21:00", "Doors": "19:00", "Word": "CANCEL", "Subject": "s", "Zone": "Europe/Madrid",
+		"Until6": "d", "Android": "a", "IOS": "i",
 		"Message": "m", "Missing": "mi", "Pct": 40, "Links": "l", "Url": "https://x.test/a",
 		// the Links and QR dialog (ql_keys.go)
 		"Target": "t", "Place": "p", "Scans": 3, "Week": 2, "Today": 1, "Where": "w",

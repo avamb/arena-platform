@@ -185,7 +185,7 @@ func flat(rows [][]models.InlineKeyboardButton) []string {
 	return rowData(rows)
 }
 
-// The card has FIVE buttons at most, in the order of the first-button rule.
+// The card has SIX buttons at most, in the order of the first-button rule.
 func TestCardRows_FirstButtonRule(t *testing.T) {
 	t.Parallel()
 	b := ecTestBot(t)
@@ -195,6 +195,7 @@ func TestCardRows_FirstButtonRule(t *testing.T) {
 	pub := "ec:ev:" + e + ":" + evsActPublish
 	lk := "ec:lk:" + e
 	g := func(s string) string { return "ec:g:" + e + ":" + s }
+	door := "sp:l:" + e
 
 	cases := []struct {
 		name string
@@ -202,15 +203,15 @@ func TestCardRows_FirstButtonRule(t *testing.T) {
 		id   *Identity
 		want []string
 	}{
-		{"draft: publish first", cardFacts{Status: "draft", SalesState: "draft", Dates: 1, SingleLive: true}, owner, []string{pub, g("s"), g("e"), g("p"), g("m")}},
-		{"draft manager", cardFacts{Status: "draft", SalesState: "draft"}, manager, []string{pub, g("s"), g("e"), g("p"), g("m")}},
-		{"draft operator", cardFacts{Status: "draft", SalesState: "draft"}, operator, []string{pub, g("s"), g("e"), g("p"), g("m")}},
-		{"on sale: link first", cardFacts{Status: "published", SalesState: "on_sale", HasLink: true}, owner, []string{lk, g("s"), g("e"), g("p"), g("m")}},
-		{"on sale manager", cardFacts{Status: "published", SalesState: "on_sale", HasLink: true}, manager, []string{lk, g("s"), g("e"), g("p"), g("m")}},
-		{"on sale without a link", cardFacts{Status: "published", SalesState: "on_sale"}, owner, []string{g("s"), g("e"), g("p"), g("m")}},
-		{"past: sales first", cardFacts{Status: "published", SalesState: "archived", HasLink: true}, owner, []string{g("s"), lk, g("e"), g("p"), g("m")}},
-		{"past manager", cardFacts{Status: "published", SalesState: "archived", HasLink: true}, manager, []string{g("s"), lk, g("e"), g("p"), g("m")}},
-		{"archived: sales first, no link", cardFacts{Status: "archived", SalesState: "archived"}, owner, []string{g("s"), g("e"), g("p"), g("m")}},
+		{"draft: publish first", cardFacts{Status: "draft", SalesState: "draft", Dates: 1, SingleLive: true}, owner, []string{pub, door, g("s"), g("e"), g("p"), g("m")}},
+		{"draft manager", cardFacts{Status: "draft", SalesState: "draft"}, manager, []string{pub, door, g("s"), g("e"), g("p"), g("m")}},
+		{"draft operator", cardFacts{Status: "draft", SalesState: "draft"}, operator, []string{pub, door, g("s"), g("e"), g("p"), g("m")}},
+		{"on sale: link first", cardFacts{Status: "published", SalesState: "on_sale", HasLink: true}, owner, []string{lk, door, g("s"), g("e"), g("p"), g("m")}},
+		{"on sale manager", cardFacts{Status: "published", SalesState: "on_sale", HasLink: true}, manager, []string{lk, door, g("s"), g("e"), g("p"), g("m")}},
+		{"on sale without a link", cardFacts{Status: "published", SalesState: "on_sale"}, owner, []string{door, g("s"), g("e"), g("p"), g("m")}},
+		{"past: sales first", cardFacts{Status: "published", SalesState: "archived", HasLink: true}, owner, []string{g("s"), lk, door, g("e"), g("p"), g("m")}},
+		{"past manager", cardFacts{Status: "published", SalesState: "archived", HasLink: true}, manager, []string{g("s"), lk, door, g("e"), g("p"), g("m")}},
+		{"archived: sales first, no link", cardFacts{Status: "archived", SalesState: "archived"}, owner, []string{g("s"), door, g("e"), g("p"), g("m")}},
 		// A role without sales rights keeps Edit (sample, sessions, materials) and More (copy).
 		{"agent draft", cardFacts{Status: "draft", SalesState: "draft"}, agent, []string{g("e"), g("m")}},
 		{"agent on sale", cardFacts{Status: "published", SalesState: "on_sale", HasLink: true}, agent, []string{g("e"), g("m")}},
@@ -221,8 +222,8 @@ func TestCardRows_FirstButtonRule(t *testing.T) {
 		if strings.Join(got, "|") != strings.Join(c.want, "|") {
 			t.Errorf("%s:\n got  %v\n want %v", c.name, got, c.want)
 		}
-		if len(got) > 5 {
-			t.Errorf("%s: %d buttons, the card has five at most", c.name, len(got))
+		if len(got) > 6 {
+			t.Errorf("%s: %d buttons, the card has six at most", c.name, len(got))
 		}
 	}
 }
@@ -243,7 +244,7 @@ func TestCardGroupRows(t *testing.T) {
 	archived := cardFacts{Status: "archived", SalesState: "archived", Dates: 1, SingleLive: true}
 	unknown := cardFacts{Status: "published", SalesState: "on_sale"} // no summary
 
-	salesBase := []string{"ec:es:" + e, "fn:m:30:0:1:" + e, "or:e:" + e, "ec:gl:" + e, "sp:l:" + e, "ec:ce:" + e}
+	salesBase := []string{"ec:es:" + e, "fn:m:30:0:1:" + e, "or:e:" + e, "ec:gl:" + e, "ec:ce:" + e}
 	editFull := []string{"wz:edit:" + e, "ses:list:" + e, "ct:e:" + e, "ec:mt:" + e, "sample:" + e, "tf:n:" + e, "tr:l:" + e, "pr:ev:" + e, "sr:e:" + e}
 	editMulti := []string{"wz:edit:" + e, "ses:list:" + e, "ec:mt:" + e, "sample:" + e, "tf:n:" + e, "tr:l:" + e, "pr:ev:" + e, "sr:e:" + e}
 	promo := []string{"pm:l:" + e, "iv:e:" + e, "ql:e:" + e, "rf:o:" + e}
