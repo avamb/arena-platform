@@ -11,7 +11,7 @@ import { ControllerCard } from "@/components/controllers/ControllerCard";
 import { LinkPanel, type IssuedLink } from "@/components/controllers/LinkPanel";
 import { Empty, ErrorBox, Loading } from "@/components/ui";
 import { fetchScannerOverview } from "@/lib/api/endpoints";
-import { PHONES_ADVISED, type Controller, type PairingLink } from "@/lib/controllers";
+import { DATES_FIRST, DATES_MORE, PHONES_ADVISED, type Controller, type PairingLink } from "@/lib/controllers";
 import { formatDateTime } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 
@@ -27,6 +27,7 @@ export function ControllersSection({ orgId, orgName, eventId }: { orgId: string;
   });
   const [adding, setAdding] = useState<string | null>(null);
   const [link, setLink] = useState<IssuedLink | null>(null);
+  const [shown, setShown] = useState(DATES_FIRST);
   const changed = () => void client.invalidateQueries({ queryKey: ["scannerOverview", orgId] });
 
   const show = (passId: string, name: string, what: string, standing: boolean, pairing: PairingLink) =>
@@ -47,7 +48,7 @@ export function ControllersSection({ orgId, orgName, eventId }: { orgId: string;
     </ul>
   );
 
-  const addBlock = (place: string, what: string) =>
+  const addBlock = (place: string, what: string, context?: string, compact = false) =>
     adding === place ? (
       <AddController
         orgId={orgId}
@@ -63,11 +64,12 @@ export function ControllersSection({ orgId, orgName, eventId }: { orgId: string;
       <p className="actions">
         <button
           type="button"
-          className="btn btn-primary"
+          className={compact ? "btn btn-primary btn-sm" : "btn btn-primary"}
           onClick={() => setAdding(place)}
           data-testid={place === STANDING ? "controller-add-standing" : "controller-add"}
         >
           {t(place === STANDING ? "controllers.addStanding" : "controllers.add")}
+          {context !== undefined && <span className="visually-hidden"> {context}</span>}
         </button>
       </p>
     );
@@ -81,31 +83,6 @@ export function ControllersSection({ orgId, orgName, eventId }: { orgId: string;
       {overview.error !== null && <ErrorBox error={overview.error} onRetry={() => void overview.refetch()} />}
       {overview.data !== undefined && (
         <>
-          <h3>{t("controllers.upcoming")}</h3>
-          {overview.data.sessions.length === 0 && <Empty>{t("controllers.none")}</Empty>}
-          <ul className="cards">
-            {overview.data.sessions.map((s) => {
-              const date = formatDateTime(s.start_at, s.timezone, locale);
-              const what = t("controllers.sessionLabel", { event: s.event_name, date });
-              return (
-                <li key={s.session_id} className="card" data-testid="controller-session">
-                  <p className="card-title">{eventId === undefined ? s.event_name : date}</p>
-                  <p className="card-meta">
-                    {eventId === undefined && <span>{date}</span>}
-                    {s.venue_name !== null && <span>{s.venue_name}</span>}
-                    <span data-testid="controller-phones">{t("controllers.phones", { count: s.phones_connected })}</span>
-                  </p>
-                  {s.phones_connected < PHONES_ADVISED && (
-                    <p className="notice notice-warn" data-testid="controller-advice">
-                      {t("controllers.advice")}
-                    </p>
-                  )}
-                  {s.controllers.length === 0 ? <p className="muted">{t("controllers.noneForDate")}</p> : cards(s.controllers, what, false, s.timezone)}
-                  {addBlock(s.session_id, what)}
-                </li>
-              );
-            })}
-          </ul>
           <h3>{t("controllers.standing")}</h3>
           <p className="field-hint">{t("controllers.standingHint")}</p>
           {overview.data.standing.length === 0 ? (
@@ -114,6 +91,42 @@ export function ControllersSection({ orgId, orgName, eventId }: { orgId: string;
             <div className="card">{cards(overview.data.standing, orgName, true)}</div>
           )}
           {addBlock(STANDING, orgName)}
+          <h3>{t("controllers.upcoming")}</h3>
+          {overview.data.sessions.length === 0 && <Empty>{t("controllers.none")}</Empty>}
+          <ul className="cards">
+            {overview.data.sessions.slice(0, shown).map((s, index) => {
+              const date = formatDateTime(s.start_at, s.timezone, locale);
+              const what = t("controllers.sessionLabel", { event: s.event_name, date });
+              const empty = s.controllers.length === 0;
+              return (
+                <li key={s.session_id} className={empty ? "card controller-row" : "card"} data-testid="controller-session">
+                  <div className="controller-head">
+                    <p className="card-title">{eventId === undefined ? s.event_name : date}</p>
+                    <p className="card-meta">
+                      {eventId === undefined && <span>{date}</span>}
+                      {!empty && s.venue_name !== null && <span>{s.venue_name}</span>}
+                      <span data-testid="controller-phones">{t("controllers.phones", { count: s.phones_connected })}</span>
+                    </p>
+                  </div>
+                  {/* The advice is said once, at the nearest date. */}
+                  {index === 0 && s.phones_connected < PHONES_ADVISED && (
+                    <p className="notice notice-warn" data-testid="controller-advice">
+                      {t("controllers.advice")}
+                    </p>
+                  )}
+                  {!empty && cards(s.controllers, what, false, s.timezone)}
+                  {addBlock(s.session_id, what, what, empty)}
+                </li>
+              );
+            })}
+          </ul>
+          {overview.data.sessions.length > shown && (
+            <p className="actions">
+              <button type="button" className="btn" onClick={() => setShown((n) => n + DATES_MORE)} data-testid="controller-more">
+                {t("controllers.more")}
+              </button>
+            </p>
+          )}
         </>
       )}
     </section>

@@ -3,7 +3,8 @@ import { useState } from "react";
 import { ConfirmPressDialog } from "@/components/ConfirmPressDialog";
 import { ControllerSettings } from "@/components/controllers/ControllerSettings";
 import { Badge } from "@/components/ui";
-import { newScannerPassLink, turnOffScannerPass } from "@/lib/api/endpoints";
+import { ErrorNotice } from "@/components/ErrorNotice";
+import { fetchScannerPass, newScannerPassLink, turnOffScannerPass } from "@/lib/api/endpoints";
 import type { Controller, PairingLink } from "@/lib/controllers";
 import { formatDateTime } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
@@ -26,10 +27,30 @@ export function ControllerCard({
   const [dialog, setDialog] = useState<"link" | "off" | null>(null);
   const [settings, setSettings] = useState(false);
   const [replace, setReplace] = useState(true);
+  // Phones that hold a place on the pass. The overview count leaves out phones unused for long, so the pass is read.
+  const [accepted, setAccepted] = useState(0);
+  const [reading, setReading] = useState(false);
+  const [readError, setReadError] = useState<unknown>(null);
   const c = controller;
   const connected = c.phones_connected > 0;
   const who = <span className="visually-hidden"> {c.name}</span>;
   const zone = timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  const askNewLink = async () => {
+    if (reading) return;
+    setReading(true);
+    setReadError(null);
+    try {
+      const pass = await fetchScannerPass(orgId, c.pass_id);
+      setAccepted(pass.accepted);
+      setReplace(true);
+      setDialog("link");
+    } catch (err) {
+      setReadError(err);
+    } finally {
+      setReading(false);
+    }
+  };
 
   return (
     <li className="controller" data-testid="controller">
@@ -43,7 +64,7 @@ export function ControllerCard({
         {!c.all_tiers && <span>{t("controllers.card.someCategories")}</span>}
       </p>
       <p className="actions">
-        <button type="button" className="btn btn-sm" onClick={() => { setReplace(true); setDialog("link"); }} data-testid="controller-new-link">
+        <button type="button" className="btn btn-sm" disabled={reading} onClick={() => void askNewLink()} data-testid="controller-new-link">
           {t("controllers.newLink")}
           {who}
         </button>
@@ -56,6 +77,7 @@ export function ControllerCard({
           {who}
         </button>
       </p>
+      {readError !== null && <ErrorNotice error={readError} testId="controller-link-error" />}
       {settings && (
         <ControllerSettings
           orgId={orgId}
@@ -76,13 +98,13 @@ export function ControllerCard({
           testId="controller-link-dialog"
           onCancel={() => setDialog(null)}
           onConfirm={async () => {
-            const pairing = await newScannerPassLink(orgId, c.pass_id, connected && replace);
+            const pairing = await newScannerPassLink(orgId, c.pass_id, accepted > 0 && replace);
             setDialog(null);
             onLink(pairing);
             onChanged();
           }}
         >
-          {connected && (
+          {accepted > 0 && (
             <fieldset className="controller-replace">
               <legend className="visually-hidden">{t("controllers.newLink.title")}</legend>
               <label className="check">

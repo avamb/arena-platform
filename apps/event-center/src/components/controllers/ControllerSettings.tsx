@@ -11,6 +11,8 @@ import { Loading } from "@/components/ui";
 import { fetchScannerOverview, fetchScannerPass, listTiers, updateScannerPass } from "@/lib/api/endpoints";
 import {
   CONTROLLER_NAME_MAX,
+  DATES_FIRST,
+  DATES_MORE,
   TERM_CHOICES,
   fromWallInput,
   plusHours,
@@ -106,6 +108,7 @@ export function ControllerSettings({
   const [term, setTerm] = useState<TermChoice | "keep">("keep");
   const [ownDate, setOwnDate] = useState("");
   const [guests, setGuests] = useState<boolean | null>(null);
+  const [extra, setExtra] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -133,6 +136,15 @@ export function ControllerSettings({
   const untilChanged = until !== null && toWallInput(nextUntil, zone) !== toWallInput(loaded.valid_until, zone);
   const untilBad = !standing && until !== null && nextUntil === null;
   const extended = plusHours(nextUntil ?? new Date().toISOString(), 2);
+  // The dates of the pass (also the ones just cleared) and the nearest ones; the rest behind "Show more".
+  const always = new Set([
+    ...sessions.slice(0, DATES_FIRST).map((s) => s.session_id),
+    ...loaded.sessions.map((s) => s.session_id),
+    ...dates.map((d) => d.session_id),
+  ]);
+  const rest = sessions.filter((s) => !always.has(s.session_id));
+  const more = new Set(rest.slice(0, extra).map((s) => s.session_id));
+  const listed = sessions.filter((s) => always.has(s.session_id) || more.has(s.session_id));
   const newName = name.trim();
   const nameMissing = newName === "";
 
@@ -182,7 +194,7 @@ export function ControllerSettings({
         <fieldset className="controller-dates">
           <legend>{t("controllers.set.dates")}</legend>
           <p className="field-hint">{t("controllers.set.datesHint")}</p>
-          {sessions.map((s) => {
+          {listed.map((s) => {
             const value = dates.find((d) => d.session_id === s.session_id);
             const label = t("controllers.sessionLabel", { event: s.event_name, date: formatDateTime(s.start_at, s.timezone, locale) });
             return (
@@ -203,6 +215,13 @@ export function ControllerSettings({
               </div>
             );
           })}
+          {rest.length > extra && (
+            <p className="actions">
+              <button type="button" className="btn btn-sm" onClick={() => setExtra((n) => n + DATES_MORE)} data-testid="controller-dates-more">
+                {t("controllers.more")}
+              </button>
+            </p>
+          )}
           {noDates && (
             <p className="field-error" role="alert">
               {t("controllers.set.datesNone")}

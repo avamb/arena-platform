@@ -20,6 +20,9 @@ export type PassEmailBody = Schemas["ScannerPassEmailRequest"];
 export const CONTROLLER_NAME_MAX = 80;
 /** A door should have a second phone in case the first one fails. */
 export const PHONES_ADVISED = 2;
+/** Long lists open with the nearest dates; "Show more" adds a page. */
+export const DATES_FIRST = 5;
+export const DATES_MORE = 10;
 
 // ─── The term of a permanent controller ───────────────────────────────────────
 

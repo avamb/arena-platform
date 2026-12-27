@@ -3605,6 +3605,29 @@ fieldset legend {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* A date without controllers: one compact row. */
+.controller-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  padding-block: 0.5rem;
+}
+.controller-row .controller-head {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.controller-row .card-meta,
+.controller-row .actions {
+  margin: 0;
+}
+.controller-row .actions {
+  margin-inline-start: auto;
+}
+.controller-row .notice,
+.controller-row .controller-form {
+  flex-basis: 100%;
+}
 .controller-list {
   list-style: none;
   margin: 0;
