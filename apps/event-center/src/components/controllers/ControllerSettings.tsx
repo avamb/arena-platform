@@ -1,5 +1,5 @@
 /**
- * The settings of one controller: its dates and price categories (a one-off controller), how long it works, and
+ * The settings of one controller: its name, its dates and price categories (a one-off controller), how long it works, and
  * whether the phone shows guest names. Only what changed is sent. A date the list does not show (it already
  * passed) and a date limited to sectors of the hall go back exactly as they were.
  */
@@ -10,11 +10,12 @@ import { SelectField, TextField } from "@/components/FormField";
 import { Loading } from "@/components/ui";
 import { fetchScannerOverview, fetchScannerPass, listTiers, updateScannerPass } from "@/lib/api/endpoints";
 import {
+  CONTROLLER_NAME_MAX,
   TERM_CHOICES,
-  fromLocalInput,
+  fromWallInput,
   plusHours,
   termEnd,
-  toLocalInput,
+  toWallInput,
   type OverviewSession,
   type PassPatchBody,
   type PassSessionInput,
@@ -65,7 +66,10 @@ function Categories({
   };
   return (
     <details className="controller-categories" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)} data-testid="controller-categories">
-      <summary>{t("controllers.set.categories", { date: label })}</summary>
+      <summary>
+        {t("controllers.set.categories")}
+        <span className="visually-hidden"> {label}</span>
+      </summary>
       <p className="field-hint">{t("controllers.set.categoriesHint")}</p>
       {tiers.isLoading && <Loading />}
       {tiers.error !== null && <ErrorNotice error={tiers.error} />}
@@ -96,7 +100,9 @@ export function ControllerSettings({
   const overview = useQuery({ queryKey: ["scannerOverview", orgId, null], queryFn: () => fetchScannerOverview(orgId) });
 
   const [dates, setDates] = useState<PassSessionInput[] | null>(null);
-  const [until, setUntil] = useState<string | null>(null);
+  const [name, setName] = useState<string | null>(null);
+  // The new end of a one-off controller: typed on the venue's clock, or moved by the button. Null: not changed.
+  const [until, setUntil] = useState<{ wall: string } | { iso: string } | null>(null);
   const [term, setTerm] = useState<TermChoice | "keep">("keep");
   const [ownDate, setOwnDate] = useState("");
   const [guests, setGuests] = useState<boolean | null>(null);
@@ -107,32 +113,41 @@ export function ControllerSettings({
   useEffect(() => {
     if (loaded === undefined) return;
     setDates((d) => d ?? inputs(loaded));
-    setUntil((u) => u ?? toLocalInput(loaded.valid_until));
+    setName((n) => n ?? loaded.controller_name ?? loaded.label);
     setGuests((g) => g ?? loaded.show_guest_names);
   }, [loaded]);
 
   const failed = pass.error ?? overview.error;
   if (failed !== null) return <ErrorNotice error={failed} testId="controller-settings-error" />;
-  if (loaded === undefined || overview.data === undefined || dates === null || until === null || guests === null) return <Loading />;
+  if (loaded === undefined || overview.data === undefined || dates === null || name === null || guests === null) return <Loading />;
 
   const standing = loaded.kind === "standing";
   const sessions = overview.data.sessions;
   const noDates = !standing && dates.length === 0;
   const termBad = standing && term === "date" && termEnd(term, ownDate) === undefined;
-  const untilChanged = until !== toLocalInput(loaded.valid_until);
-  const untilBad = !standing && untilChanged && fromLocalInput(until) === null;
+  // The venue's clock of the first selected date; the device's when the pass has no upcoming date.
+  const venueZone = sessions.find((s) => dates.some((d) => d.session_id === s.session_id) && s.timezone !== null)?.timezone ?? null;
+  const zone = venueZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const nextUntil = until === null ? loaded.valid_until : "iso" in until ? until.iso : fromWallInput(until.wall, zone);
+  const untilText = until !== null && "wall" in until ? until.wall : toWallInput(nextUntil, zone);
+  const untilChanged = until !== null && toWallInput(nextUntil, zone) !== toWallInput(loaded.valid_until, zone);
+  const untilBad = !standing && until !== null && nextUntil === null;
+  const extended = plusHours(nextUntil ?? new Date().toISOString(), 2);
+  const newName = name.trim();
+  const nameMissing = newName === "";
 
   const patch = (): PassPatchBody => {
     const body: PassPatchBody = {};
+    if (newName !== (loaded.controller_name ?? loaded.label)) body.controller_name = newName;
     if (!standing && JSON.stringify(dates) !== JSON.stringify(inputs(loaded))) body.sessions = dates;
-    if (!standing && untilChanged) body.valid_until = fromLocalInput(until);
+    if (!standing && untilChanged) body.valid_until = nextUntil;
     if (standing && term !== "keep") body.valid_until = termEnd(term, ownDate);
     if (guests !== loaded.show_guest_names) body.show_guest_names = guests;
     return body;
   };
 
   const save = async () => {
-    if (busy || noDates || termBad || untilBad) return;
+    if (busy || nameMissing || noDates || termBad || untilBad) return;
     const body = patch();
     if (Object.keys(body).length === 0) {
       onCancel();
@@ -154,6 +169,15 @@ export function ControllerSettings({
 
   return (
     <div className="controller-form" data-testid="controller-settings">
+      <TextField
+        label={t("controllers.name")}
+        hint={t("controllers.nameHint")}
+        value={name}
+        onChange={setName}
+        maxLength={CONTROLLER_NAME_MAX}
+        error={nameMissing ? t("controllers.nameMissing") : undefined}
+        testId="controller-rename"
+      />
       {!standing && (
         <fieldset className="controller-dates">
           <legend>{t("controllers.set.dates")}</legend>
@@ -191,19 +215,19 @@ export function ControllerSettings({
           <TextField
             type="datetime-local"
             label={t("controllers.set.expiry")}
-            hint={t("controllers.set.expiryHint")}
-            value={until}
-            onChange={setUntil}
+            hint={venueZone === null ? t("controllers.set.expiryHint") : t("controllers.set.expiryHintVenue", { zone: venueZone })}
+            value={untilText}
+            onChange={(wall) => setUntil({ wall })}
             testId="controller-until"
           />
           <p className="actions">
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => setUntil(toLocalInput(plusHours(fromLocalInput(until) ?? new Date().toISOString(), 2)))}
+              onClick={() => setUntil({ iso: extended })}
               data-testid="controller-extend"
             >
-              {t("controllers.set.extend")}
+              {t("controllers.set.extend", { when: formatDateTime(extended, zone, locale) })}
             </button>
           </p>
         </>
@@ -248,7 +272,7 @@ export function ControllerSettings({
       <p className="field-hint">{t("controllers.set.guestsHint")}</p>
       {error !== null && <ErrorNotice error={error} testId="controller-save-error" />}
       <p className="actions">
-        <button type="button" className="btn btn-primary" disabled={busy || noDates || termBad || untilBad} onClick={() => void save()} data-testid="controller-save">
+        <button type="button" className="btn btn-primary" disabled={busy || nameMissing || noDates || termBad || untilBad} onClick={() => void save()} data-testid="controller-save">
           {t(busy ? "controllers.set.saving" : "controllers.set.save")}
         </button>
         <button type="button" className="btn" disabled={busy} onClick={onCancel}>

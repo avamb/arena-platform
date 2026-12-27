@@ -5,7 +5,7 @@
  */
 import { ApiError, PAGE_READ_TIMEOUT_MS, POSTER_READ_TIMEOUT_MS, UPLOAD_TIMEOUT_MS, call, download, type DownloadedFile } from "@/lib/api/http";
 import { API } from "@/lib/api/routes";
-import type { PairingLink, PassCreateBody, PassPatchBody, ScannerOverview, ScannerPass } from "@/lib/controllers";
+import type { PairingLink, PassCreateBody, PassEmailBody, PassPatchBody, ScannerOverview, ScannerPass } from "@/lib/controllers";
 import type {
   ContentTranslationItem,
   ContentTranslationList,
@@ -1574,7 +1574,7 @@ export function newScannerPassLink(orgId: string, passId: string, replaceDevice:
   });
 }
 
-export function emailScannerPassLink(orgId: string, passId: string, body: { email: string; code: string; locale: string }): Promise<void> {
+export function emailScannerPassLink(orgId: string, passId: string, body: PassEmailBody): Promise<void> {
   return call<void>({ route: API.scannerPassEmail, params: { org_id: orgId, pass_id: passId }, body });
 }
 

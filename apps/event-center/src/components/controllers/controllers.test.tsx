@@ -196,6 +196,8 @@ describe("ControllersSection", () => {
     vi.mocked(api.fetchScannerPass).mockResolvedValue({
       id: "p1",
       kind: "standard",
+      label: "Marta",
+      controller_name: "Marta",
       valid_until: "2027-01-02T00:00:00.000Z",
       show_guest_names: false,
       sessions: [
@@ -220,11 +222,36 @@ describe("ControllersSection", () => {
     expect(api.updateScannerPass).toHaveBeenLastCalledWith(ORG, "p1", { valid_until: "2027-01-02T02:00:00.000Z" });
   });
 
+  it("renames a controller and types the end on the venue's clock", async () => {
+    vi.mocked(api.fetchScannerPass).mockResolvedValue({
+      id: "p1",
+      kind: "standard",
+      label: "Marta",
+      controller_name: "Marta",
+      valid_until: "2027-01-02T00:00:00.000Z",
+      show_guest_names: false,
+      sessions: [{ session_id: "s1", event_id: "e1", all_tiers: true, tier_ids: [] }],
+    } as never);
+    await mount();
+    await press("controller-settings-open");
+    // Europe/Madrid in winter is one hour ahead of UTC.
+    expect((byId("controller-until") as HTMLInputElement).value).toBe("2027-01-02T01:00");
+    await type("controller-rename", " ");
+    await press("controller-save");
+    expect(api.updateScannerPass).not.toHaveBeenCalled();
+    await type("controller-rename", " Ivan ");
+    await type("controller-until", "2027-01-02T03:30");
+    await press("controller-save");
+    expect(api.updateScannerPass).toHaveBeenCalledWith(ORG, "p1", { controller_name: "Ivan", valid_until: "2027-01-02T02:30:00Z" });
+  });
+
   it("takes the end date of a permanent controller away", async () => {
     vi.mocked(api.fetchScannerOverview).mockResolvedValue({ sessions: [], standing: [person({ kind: "standing" })] });
     vi.mocked(api.fetchScannerPass).mockResolvedValue({
       id: "p1",
       kind: "standing",
+      label: "Marta",
+      controller_name: null,
       valid_until: "2027-01-02T00:00:00.000Z",
       show_guest_names: false,
       sessions: [],

@@ -1,64 +1,21 @@
 /**
- * Door controllers (spec 08_architecture/75 sections 1, 4 and 7): the types of the API the generated client does
- * not have yet (exact field names of the spec) and the pure rules of the screens.
+ * Door controllers (spec 08_architecture/75 sections 1, 4 and 7): the names of the generated API types and the
+ * pure rules of the screens.
  */
 import type { components } from "@openapi/index";
+import { instantToWall, wallToInstant } from "@/lib/saleTimes";
 
-export type PairingLink = components["schemas"]["ScannerPairingLink"];
-export type PassSessionInput = components["schemas"]["ScannerPassSessionInput"];
+type Schemas = components["schemas"];
 
-export type ControllerKind = "standard" | "standing" | "demo";
-
-/** A pass as GET/PATCH .../scanner/passes/{pass_id} answers it, with the spec 75 field. */
-export type ScannerPass = Omit<components["schemas"]["ScannerPass"], "kind"> & {
-  kind: string;
-  controller_name?: string | null;
-};
-
-export interface Controller {
-  pass_id: string;
-  name: string;
-  kind: ControllerKind | string;
-  state: string;
-  valid_until: string | null;
-  all_tiers: boolean;
-  phones_connected: number;
-  max_devices: number;
-  last_seen_at: string | null;
-  created_at: string;
-}
-
-export interface OverviewSession {
-  session_id: string;
-  event_id: string;
-  event_name: string;
-  start_at: string;
-  timezone: string | null;
-  venue_name: string | null;
-  doors_open_at: string | null;
-  tickets_total: number;
-  phones_connected: number;
-  controllers: Controller[];
-}
-
-export interface ScannerOverview {
-  sessions: OverviewSession[];
-  standing: Controller[];
-}
-
-export interface PassCreateBody {
-  kind: "standard" | "standing";
-  controller_name: string;
-  sessions?: PassSessionInput[];
-  valid_from?: string;
-  valid_until?: string;
-}
-
-export interface PassPatchBody {
-  valid_until?: string | null;
-  sessions?: PassSessionInput[];
-  show_guest_names?: boolean;
-}
+export type PairingLink = Schemas["ScannerPairingLink"];
+export type PassSessionInput = Schemas["ScannerPassSessionInput"];
+export type ScannerPass = Schemas["ScannerPass"];
+export type Controller = Schemas["ScannerController"];
+export type OverviewSession = Schemas["ScannerOverviewSession"];
+export type ScannerOverview = Schemas["ScannerOverview"];
+export type PassCreateBody = Schemas["ScannerPassCreateRequest"];
+export type PassPatchBody = Schemas["ScannerPassPatchRequest"];
+export type PassEmailBody = Schemas["ScannerPassEmailRequest"];
 
 export const CONTROLLER_NAME_MAX = 80;
 /** A door should have a second phone in case the first one fails. */
@@ -105,20 +62,17 @@ export function createForSession(name: string, sessionId: string): PassCreateBod
   return { kind: "standard", controller_name: name, sessions: [{ session_id: sessionId }] };
 }
 
-// ─── datetime-local of the device ─────────────────────────────────────────────
+// ─── The expiry of a one-off controller ───────────────────────────────────────
 
-export function toLocalInput(iso: string | null): string {
-  if (iso === null) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+/** The instant as the value of a datetime-local field on the wall clock of `timeZone`; "" when there is none. */
+export function toWallInput(iso: string | null, timeZone: string): string {
+  const wall = iso === null ? null : instantToWall(iso, timeZone);
+  return wall === null ? "" : `${wall.day}T${wall.time}`;
 }
 
-export function fromLocalInput(value: string): string | null {
-  if (value === "") return null;
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+export function fromWallInput(value: string, timeZone: string): string | null {
+  const [day, time] = value.split("T");
+  return time === undefined ? null : wallToInstant(day, time.slice(0, 5), timeZone);
 }
 
 export function plusHours(iso: string, hours: number): string {

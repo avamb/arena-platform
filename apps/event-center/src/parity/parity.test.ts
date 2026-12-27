@@ -43,17 +43,7 @@ function openapiOperations(): Set<string> {
 const SMOKE_DIR = fileURLToPath(new URL("../../tests/smoke/", import.meta.url));
 const smokeFileExists = (file: string): boolean => existsSync(SMOKE_DIR + file);
 
-/**
- * Spec 75: these two routes are built on the server branch of the same release, so this branch's openapi.yaml
- * does not have them yet. Remove the list once the server part is merged.
- */
-const SPEC75_PENDING: ReadonlySet<string> = new Set([
-  "GET /v1/organizations/{org_id}/scanner-overview",
-  "POST /v1/organizations/{org_id}/scanner/passes/{pass_id}/send-email",
-]);
-
 const ops = openapiOperations();
-const inSpec = (op: string): boolean => ops.has(op) || SPEC75_PENDING.has(op);
 const webCalls = Object.entries(API).map(([name, r]) => ({ name, op: `${r.method} ${r.path}` }));
 
 describe("openapi.yaml", () => {
@@ -66,7 +56,7 @@ describe("openapi.yaml", () => {
 describe("web calls", () => {
   for (const { name, op } of webCalls) {
     it(`${name} (${op}) exists in openapi.yaml`, () => {
-      expect(inSpec(op), `${op} is not in openapi.yaml`).toBe(true);
+      expect(ops.has(op), `${op} is not in openapi.yaml`).toBe(true);
     });
   }
   it("never call a superadmin route", () => {
@@ -102,7 +92,7 @@ describe("twin test rule", () => {
 
 describe("parity matrix", () => {
   it("names only routes that exist in openapi.yaml", () => {
-    const missing = parityRoutes().filter((r) => !inSpec(r));
+    const missing = parityRoutes().filter((r) => !ops.has(r));
     expect(missing).toEqual([]);
   });
   it("has a phase for every R1 web call it lists", () => {
