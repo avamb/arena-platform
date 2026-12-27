@@ -26,6 +26,8 @@ var (
 	// ErrInvalidWindow: valid_until is not after valid_from, or a window was
 	// given for a demo pass.
 	ErrInvalidWindow = errors.New("scannerapp: invalid pass window")
+	// ErrInvalidName: the name of the controller holds a web address.
+	ErrInvalidName = errors.New("scannerapp: the controller name holds a web address")
 	// ErrStandingScope: dates, categories or sectors were given for a
 	// standing pass, which always checks every date of the organization.
 	ErrStandingScope = errors.New("scannerapp: a standing pass has no dates of its own")
@@ -59,7 +61,8 @@ const (
 	ReasonPassEnded         = "pass_ended"
 	ReasonSelfUnpaired      = "self_unpaired"
 	ReasonRevokedByUser     = "revoked_by_user"
-	// ReasonDeviceReplaced: another phone was paired with a replacing code.
+	// ReasonDeviceReplaced: another phone took the place of the device; it is
+	// revoked when its upload term ended.
 	ReasonDeviceReplaced = "device_replaced"
 )
 

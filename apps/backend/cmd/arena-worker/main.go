@@ -739,6 +739,8 @@ func registerBuiltinHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *conf
 		// The pairing link of a door controller opens on the API host.
 		APIPublicURL: cfg.APIPublicBaseURL(),
 		Recipients:   authemail.PGRecipients{DB: pool},
+		// A letter waits for its pass: no dead pairing link is mailed.
+		PassCodes: authemail.PGPassCodes{DB: pool},
 	})
 	reg.Register(authemail.JobTypeEmailVerification, authEmailHandler.HandleEmailVerification)
 	reg.Register(authemail.JobTypePasswordResetEmail, authEmailHandler.HandlePasswordResetEmail)

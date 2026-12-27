@@ -86,7 +86,7 @@ CROSS  JOIN LATERAL (
            SELECT count(*) FILTER (WHERE d.refresh_expires_at IS NULL OR d.refresh_expires_at > $3) AS phones,
                   max(d.last_seen_at) AS last_seen_at
            FROM   scanner_devices d
-           WHERE  d.pass_id = p.id AND d.revoked_at IS NULL) c
+           WHERE  d.pass_id = p.id AND d.revoked_at IS NULL AND d.replaced_at IS NULL) c
 WHERE  ps.session_id = ANY($2::uuid[])
   AND  NOT ps.standing
   AND  p.revoked_at IS NULL
@@ -123,7 +123,7 @@ CROSS  JOIN LATERAL (
            SELECT count(*) FILTER (WHERE d.refresh_expires_at IS NULL OR d.refresh_expires_at > $2) AS phones,
                   max(d.last_seen_at) AS last_seen_at
            FROM   scanner_devices d
-           WHERE  d.pass_id = p.id AND d.revoked_at IS NULL) c
+           WHERE  d.pass_id = p.id AND d.revoked_at IS NULL AND d.replaced_at IS NULL) c
 WHERE  p.org_id = $1
   AND  p.kind = 'standing'
   AND  p.revoked_at IS NULL

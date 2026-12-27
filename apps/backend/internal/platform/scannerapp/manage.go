@@ -120,7 +120,8 @@ type Pass struct {
 	ValidFrom  *time.Time
 	ValidUntil *time.Time
 	MaxDevices int
-	// Accepted is the number of live devices of the pass.
+	// Accepted is the number of devices that take a place of the pass: not
+	// revoked, not replaced, with a refresh token that still works.
 	Accepted  int
 	CreatedAt time.Time
 	RevokedAt *time.Time
@@ -134,7 +135,7 @@ type Pass struct {
 	// MePassSession); never nil. Always empty for a standing pass: it checks
 	// every date of the organization.
 	Sessions []MePassSession
-	// Devices are the live devices of the pass, oldest first; never nil.
+	// Devices are the devices counted by Accepted, oldest first; never nil.
 	Devices []PassDevice
 	// ShowGuestNames: the devices of the pass see the name on the ticket
 	// card (migration 0231).
@@ -160,7 +161,7 @@ type PassDevice struct {
 // passes too, when the event has a date they check). The state
 // of each pass is the one at now.
 func ListPasses(ctx context.Context, db gen.DBTX, orgID uuid.UUID, eventID *uuid.UUID, now time.Time) ([]Pass, error) {
-	rows, err := gen.New(db).ListScannerPassesOfOrg(ctx, orgID, eventID, PassListLimit)
+	rows, err := gen.New(db).ListScannerPassesOfOrg(ctx, orgID, eventID, PassListLimit, now)
 	if err != nil {
 		return nil, fmt.Errorf("scannerapp: list passes: %w", err)
 	}
@@ -171,7 +172,7 @@ func ListPasses(ctx context.Context, db gen.DBTX, orgID uuid.UUID, eventID *uuid
 // of another organization is ErrPassNotFound. The state of the pass is the
 // one at now.
 func GetPass(ctx context.Context, db gen.DBTX, orgID, passID uuid.UUID, now time.Time) (Pass, error) {
-	row, err := gen.New(db).GetScannerPassFull(ctx, passID, orgID)
+	row, err := gen.New(db).GetScannerPassFull(ctx, passID, orgID, now)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Pass{}, ErrPassNotFound
 	}
@@ -227,7 +228,7 @@ func fillPasses(ctx context.Context, db gen.DBTX, orgID uuid.UUID, rows []gen.Sc
 		}
 		out[i].Sessions = append(out[i].Sessions, MePassSession{SessionID: s.SessionID, EventID: s.EventID, AllTiers: s.AllTiers, TierIDs: tiers, PlanVersionID: s.PlanVersionID, SectorKeys: s.SectorKeys})
 	}
-	devices, err := q.ListLiveScannerDevicesOfPasses(ctx, ids, orgID)
+	devices, err := q.ListLiveScannerDevicesOfPasses(ctx, ids, orgID, now)
 	if err != nil {
 		return nil, fmt.Errorf("scannerapp: read pass devices: %w", err)
 	}
@@ -270,6 +271,13 @@ type UpdatePassParams struct {
 	Now time.Time
 }
 
+// namesAddress reports a web address in the name of a controller. The name
+// goes into a letter arena sends, and it must not carry somebody's link.
+func namesAddress(name string) bool {
+	n := strings.ToLower(name)
+	return strings.Contains(n, "://") || strings.Contains(n, "www.")
+}
+
 // UpdatePass changes a pass of orgID in ONE nested transaction under the
 // pass row lock. A turned-off pass is changed too and stays off (only a new
 // link turns it on). When the change gives access back to devices whose
@@ -297,6 +305,9 @@ func UpdatePass(ctx context.Context, db TxDB, p UpdatePassParams) (revoked []uui
 		c := strings.TrimSpace(*p.ControllerName)
 		if c == "" || len([]rune(c)) > MaxLabelLen {
 			return nil, ErrInvalidPass
+		}
+		if namesAddress(c) {
+			return nil, ErrInvalidName
 		}
 		controller = &c
 	}
@@ -364,7 +375,7 @@ func UpdatePass(ctx context.Context, db TxDB, p UpdatePassParams) (revoked []uui
 		}
 		maxDevices := row.MaxDevices
 		if p.MaxDevices != nil {
-			n, err := q.CountLiveScannerDevicesOfPass(ctx, row.ID)
+			n, err := q.CountLiveScannerDevicesOfPass(ctx, row.ID, now)
 			if err != nil {
 				return fmt.Errorf("scannerapp: count devices: %w", err)
 			}

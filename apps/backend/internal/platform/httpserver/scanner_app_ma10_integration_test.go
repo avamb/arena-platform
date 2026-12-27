@@ -83,7 +83,7 @@ func (e *ma10Env) fixture(t *testing.T, label string) ma10Fixture {
 		session: uuid.New(), session2: uuid.New(), tier: uuid.New(), tier2: uuid.New(),
 	}
 	e.exec(t, `INSERT INTO venues (id, org_id, name, timezone) VALUES ($1, $2, $3, 'Europe/Madrid')`, f.venue, f.org, "MA10 Hall "+label)
-	e.exec(t, `INSERT INTO events (id, org_id, name) VALUES ($1, $2, $3)`, f.event, f.org, "MA10 Event "+label)
+	e.exec(t, `INSERT INTO events (id, org_id, name, status) VALUES ($1, $2, $3, 'published')`, f.event, f.org, "MA10 Event "+label)
 	for i, ids := range [][2]uuid.UUID{{f.session, f.tier}, {f.session2, f.tier2}} {
 		e.exec(t, `INSERT INTO sessions (id, event_id, venue_id, start_at, end_at, capacity_total, currency, currency_source)
 		      VALUES ($1, $2, $3, now() + make_interval(days => 10 + $4::int), now() + make_interval(days => 10 + $4::int, hours => 2), 100, 'EUR', 'override')`,

@@ -24,6 +24,7 @@ package eventbot
 //	sp:ne:<event> sp:nd:<session> sp:ns  ask the name     sp:u:<1|3|12|d|0>  the term
 //	sp:cd:<calendar>    the calendar of the term          sp:snd:<pass>  send
 //	sp:ln:<pass>        a new link                        sp:lk|lr:<pass>  keep or replace the phone
+//	sp:on:<pass>        turn on and make a new link       sp:onk|onr:<pass>  the same choice then
 //	sp:em:<pass>        send by e-mail
 //
 // One controller (scanner_pass_card.go):
@@ -87,12 +88,12 @@ var scannerPassKeys = []string{
 	"bot.scan.add_q", "bot.scan.add_event_btn", "bot.scan.kind_q", "bot.scan.kind_event_btn", "bot.scan.kind_date_btn", "bot.scan.kind_standing_btn",
 	"bot.scan.pick_q", "bot.scan.dates_none",
 	"bot.scan.name_q_event", "bot.scan.name_q_date", "bot.scan.name_q_standing", "bot.scan.name_all_dates",
-	"bot.scan.err_label_empty", "bot.scan.err_label_long",
+	"bot.scan.err_label_empty", "bot.scan.err_label_long", "bot.scan.err_label_link",
 	"bot.scan.term_q", "bot.scan.term_1m", "bot.scan.term_3m", "bot.scan.term_1y", "bot.scan.term_date", "bot.scan.term_none",
 	"bot.scan.termdate_q",
 	"bot.scan.created", "bot.scan.link_text", "bot.scan.link_done", "bot.scan.share_text",
 	"bot.scan.send_btn", "bot.scan.send_tg_btn", "bot.scan.send_wa_btn", "bot.scan.send_mail_btn", "bot.scan.another_btn", "bot.scan.name_btn",
-	"bot.scan.link_btn", "bot.scan.link_q", "bot.scan.link_keep_btn", "bot.scan.link_replace_btn",
+	"bot.scan.link_btn", "bot.scan.on_btn", "bot.scan.link_q", "bot.scan.link_q_off", "bot.scan.link_term", "bot.scan.link_term_many", "bot.scan.link_keep_btn", "bot.scan.link_replace_btn",
 	"bot.scan.email_q", "bot.scan.email_bad", "bot.scan.email_sent", "bot.scan.email_gone", "bot.scan.email_limit", "bot.scan.email_code",
 	"bot.scan.st_on", "bot.scan.st_off", "bot.scan.st_closed",
 	"bot.scan.line", "bot.scan.line_window", "bot.scan.line_phones", "bot.scan.line_dates", "bot.scan.line_term", "bot.scan.line_noterm",
@@ -167,6 +168,8 @@ type scannerPassDialog struct {
 	// The ready screen: the link held for sending.
 	Code string `json:"code,omitempty"`
 	Link string `json:"link,omitempty"`
+	// Phones is how many phones the controller may have (0: one).
+	Phones int `json:"phones,omitempty"`
 
 	// PassID is set on the ready screen and while a pass is being changed.
 	PassID   *uuid.UUID  `json:"pass_id,omitempty"`
@@ -420,10 +423,13 @@ func (b *Bot) spIDPress(ctx context.Context, chatID int64, msgID int, from *mode
 	case "offyes":
 		b.spTurnOff(ctx, chatID, e, id, jwt, argID)
 	case "ln":
-		b.spNewLinkAsk(ctx, chatID, e, id, jwt, argID)
-	case "lk", "lr":
+		b.spNewLinkAsk(ctx, chatID, e, id, jwt, argID, false)
+	case "on":
 		defer b.spLock(from.ID)()
-		b.spNewLink(ctx, chatID, e, id, jwt, argID, kind == "lr")
+		b.spNewLinkAsk(ctx, chatID, e, id, jwt, argID, true)
+	case "lk", "lr", "onk", "onr":
+		defer b.spLock(from.ID)()
+		b.spNewLink(ctx, chatID, e, id, jwt, argID, strings.HasSuffix(kind, "r"), strings.HasPrefix(kind, "on"))
 	case "tm":
 		b.spTermOfPass(ctx, chatID, e, id, jwt, argID)
 	case "dt":
@@ -615,8 +621,15 @@ func (b *Bot) spDateScreen(ctx context.Context, chatID int64, editMsgID *int, id
 	} else {
 		text += "\n" + lines
 	}
-	if len(ov.Standing) > 0 {
-		standing, standingRows := b.spControllerLines(loc, ov.Standing, d.Timezone)
+	var serving []ScannerController
+	for _, c := range ov.Standing {
+		// A permanent controller whose term ends before the date starts does not serve it.
+		if c.ValidUntil == nil || c.ValidUntil.After(d.StartAt) {
+			serving = append(serving, c)
+		}
+	}
+	if len(serving) > 0 {
+		standing, standingRows := b.spControllerLines(loc, serving, d.Timezone)
 		text += "\n\n" + b.texts.T(loc, "bot.scan.date_standing", nil) + standing
 		rows = append(rows, standingRows...)
 	}
@@ -766,6 +779,8 @@ func (b *Bot) spError(ctx context.Context, chatID int64, editMsgID *int, id *Ide
 		key = "bot.scan.err_session"
 	case "scanner_pass.invalid_tier":
 		key = "bot.scan.err_tier"
+	case "scanner_pass.invalid_name":
+		key = "bot.scan.err_label_link"
 	case "scanner_pass.invalid":
 		key = "bot.scan.err_invalid"
 	case "scanner_pass.invalid_code":

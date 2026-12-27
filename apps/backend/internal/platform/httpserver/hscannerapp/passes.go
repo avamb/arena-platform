@@ -183,6 +183,10 @@ func writePassErr(w http.ResponseWriter, r *http.Request, err error) bool {
 	case errors.Is(err, scannerapp.ErrPassWindowEnded):
 		writeErr(w, r, http.StatusUnprocessableEntity, "scanner_pass.window_ended",
 			"the time window of the pass is over; move valid_until first")
+	case errors.Is(err, scannerapp.ErrInvalidName):
+		httputil.WriteJSON(w, http.StatusUnprocessableEntity, httputil.ErrorEnvelopeWithDetails(
+			"scanner_pass.invalid_name", "controller_name is the name of a person and must not contain a web address", r,
+			map[string]any{"field": "controller_name"}))
 	case errors.Is(err, scannerapp.ErrInvalidPass):
 		writeInvalidPass(w, r)
 	default:
@@ -234,7 +238,7 @@ func (h *Handler) passFailed(w http.ResponseWriter, r *http.Request, what string
 //	201 CreatePassResponse (the pass and its pairing link)
 //	400 scanner_pass.invalid_body / standing_scope
 //	403 scanner_pass.demo_forbidden (a demo pass, not a platform superadmin)
-//	422 scanner_pass.invalid / invalid_window / invalid_session / invalid_tier / window_ended
+//	422 scanner_pass.invalid / invalid_name / invalid_window / invalid_session / invalid_tier / window_ended
 func (h *Handler) HandleCreatePass(w http.ResponseWriter, r *http.Request) {
 	orgID, userID, ok := h.passCaller(w, r)
 	if !ok {
@@ -359,7 +363,7 @@ func (h *Handler) HandleCreatePass(w http.ResponseWriter, r *http.Request) {
 	h.writeAudit(r, "user", userID.String(), "v1.scanner_pass.create", "scanner_pass", id.String(), map[string]any{
 		"org_id": orgID.String(), "kind": kind, "max_devices": maxDevices, "sessions": len(sessions),
 	})
-	httputil.WriteJSON(w, http.StatusCreated, CreatePassResponse{Pass: buildPass(p), Pairing: h.pairingLink(issued.Code)})
+	httputil.WriteJSON(w, http.StatusCreated, CreatePassResponse{Pass: buildPass(p), Pairing: h.passPairingLink(issued)})
 }
 
 // HandleListPasses serves GET /v1/organizations/{org_id}/scanner/passes
@@ -415,7 +419,7 @@ func (h *Handler) HandleGetPass(w http.ResponseWriter, r *http.Request) {
 //	200 PassBody
 //	400 scanner_pass.invalid_body (also: no field to change) / standing_scope
 //	404 scanner_pass.not_found
-//	422 scanner_pass.invalid / invalid_window / max_devices_below_accepted / invalid_session / invalid_tier
+//	422 scanner_pass.invalid / invalid_name / invalid_window / max_devices_below_accepted / invalid_session / invalid_tier
 func (h *Handler) HandlePatchPass(w http.ResponseWriter, r *http.Request) {
 	orgID, userID, ok := h.passCaller(w, r)
 	if !ok {
@@ -476,7 +480,7 @@ func (h *Handler) HandlePatchPass(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	h.auditPassEnded(r, orgID, userID, revoked)
+	h.auditDevicesOut(r, orgID, userID, revoked, scannerapp.ReasonPassEnded)
 	p, err := scannerapp.GetPass(ctx, h.Pool, orgID, id, params.Now)
 	if err != nil {
 		if !writePassErr(w, r, err) {
@@ -556,18 +560,27 @@ func (h *Handler) HandleLinkPass(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	h.auditPassEnded(r, orgID, userID, issued.RevokedDevices)
+	h.auditDevicesOut(r, orgID, userID, issued.RevokedDevices, scannerapp.ReasonPassEnded)
+	h.auditDevicesOut(r, orgID, userID, issued.ReplacedDevices, scannerapp.ReasonDeviceReplaced)
 	h.writeAudit(r, "user", userID.String(), "v1.scanner_pass.link", "scanner_pass", id.String(),
 		map[string]any{"org_id": orgID.String(), "reenabled": issued.PassReenabled, "replace_device": issued.ReplaceDevice})
-	httputil.WriteJSON(w, http.StatusOK, h.pairingLink(issued.Code))
+	httputil.WriteJSON(w, http.StatusOK, h.passPairingLink(issued))
 }
 
-// auditPassEnded writes v1.scanner_app.device_revoke (actor the person,
-// reason pass_ended) for each device a pass write revoked because its upload
-// term had ended.
-func (h *Handler) auditPassEnded(r *http.Request, orgID, userID uuid.UUID, devices []uuid.UUID) {
+// auditDevicesOut writes v1.scanner_app.device_revoke (actor the person) for
+// each device a pass write took out: revoked because its upload term had ended
+// (pass_ended), or replaced by a new link of a pass that was off
+// (device_replaced).
+func (h *Handler) auditDevicesOut(r *http.Request, orgID, userID uuid.UUID, devices []uuid.UUID, reason string) {
 	for _, d := range devices {
 		h.writeAudit(r, "user", userID.String(), "v1.scanner_app.device_revoke", "scanner_device", d.String(),
-			map[string]any{"org_id": orgID.String(), "reason": scannerapp.ReasonPassEnded})
+			map[string]any{"org_id": orgID.String(), "reason": reason})
 	}
+}
+
+// passPairingLink is the link of a pass with the moment it stops working.
+func (h *Handler) passPairingLink(issued scannerapp.IssuedCode) PairingLink {
+	out := h.pairingLink(issued.Code)
+	out.ExpiresAt = utcPtr(issued.WorksUntil)
+	return out
 }

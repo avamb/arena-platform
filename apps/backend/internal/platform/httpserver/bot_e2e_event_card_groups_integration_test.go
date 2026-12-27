@@ -147,7 +147,10 @@ func TestBotE2E_EventCardGroups(t *testing.T) {
 				t.Errorf("%s: the card shows %q, which belongs in «Ещё»: %v", label, bad, labels)
 			}
 		}
-		if len(labels) > 8 { // five buttons, «Что здесь?», Back, Menu
+		if !hasLabel(labels, "Контролёры") {
+			t.Errorf("%s: the controllers are not on the first screen: %v", label, labels)
+		}
+		if len(labels) > 9 { // six buttons, «Что здесь?», Back, Menu
 			t.Errorf("%s: %d buttons: %v", label, len(labels), labels)
 		}
 	}

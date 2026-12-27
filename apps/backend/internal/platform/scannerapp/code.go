@@ -23,6 +23,18 @@ const OrganizerCodeTTL = 15 * time.Minute
 // end by itself: the window of the pass decides.
 const PassCodeTTL = 10 * 365 * 24 * time.Hour
 
+// StandingCodeTTL is how long the pairing code of a standing pass works: such
+// a pass may have no end, and a forgotten link must not open the door for ever.
+const StandingCodeTTL = 7 * 24 * time.Hour
+
+// passCodeTTL is the term of a new pairing code of a pass of this kind.
+func passCodeTTL(kind string) time.Duration {
+	if kind == PassKindStanding {
+		return StandingCodeTTL
+	}
+	return PassCodeTTL
+}
+
 // NewCode returns a random pairing code of CodeLen characters of
 // CodeAlphabet, every character equally likely (bytes past the last whole
 // multiple of the alphabet size are thrown away).

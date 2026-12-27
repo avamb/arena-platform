@@ -8537,7 +8537,7 @@ other = "phones: {{.N}} of {{.Total}}"
 other = "Dates: {{.Count}}"
 
 ["bot.scan.note_off"]
-other = "Turned off. The phone can still send its last scans for 24 hours. To turn it on again, press “New link”."
+other = "Turned off. The phone can still send its last scans for 24 hours. To turn it on again, press “Turn on and make a new link”."
 
 ["bot.scan.note_closed"]
 other = "The working time is over. The phone can still send its last scans for 24 hours. To open it again, extend the time in Settings."
@@ -8576,7 +8576,7 @@ other = "Back"
 other = "Confirm"
 
 ["bot.scan.off_done"]
-other = "Turned off. The phone can still send scans for 24 hours. To turn it on again, press “New link”."
+other = "Turned off. The phone can still send scans for 24 hours. To turn it on again, press “Turn on and make a new link”."
 
 ["bot.scan.ext_done"]
 other = "Done. Works until {{.Until}}."
@@ -8606,7 +8606,7 @@ other = "Remove: {{.Name}}"
 other = "Phone removed. The old link no longer works; make a new link to connect again."
 
 ["bot.scan.err_revoked"]
-other = "This controller is turned off. Press “New link” to turn them on again."
+other = "This controller is turned off. Press “Turn on and make a new link” to turn them on again."
 
 ["bot.scan.err_window_ended"]
 other = "The working time is over. Extend it first, then make a new link."
@@ -9392,7 +9392,7 @@ other = "➕ Add another controller"
 other = "👤 {{.Name}}"
 
 ["bot.scan.link_q"]
-other = "<b>{{.Name}}</b>\nPhones connected: {{.N}} of {{.Total}}. What happens to the connected phone?\n\nReplace: when a new phone connects by the new link, the old one stops.\nKeep: the old phone keeps working, and the new link works only if there is a free place."
+other = "<b>{{.Name}}</b>\nPhones connected: {{.N}} of {{.Total}}. What happens to the connected phone?\n\nReplace: the old phone checks tickets until the new one connects. After that, for 24 hours, it can only send the checks it made offline.\nKeep: the old phone keeps working, and the new link works only if there is a free place."
 
 ["bot.scan.link_keep_btn"]
 other = "Keep the old phone"
@@ -9488,7 +9488,7 @@ other = "Who checks tickets at the entrance of this event. Add a controller and 
 other = "The people who scan tickets: one-off controllers for a date and permanent ones for every event. Add, send the link, turn off."
 
 ["bot.doorrem.title_day"]
-other = "🛂 <b>The doors open in less than 24 hours. Who checks tickets?</b>"
+other = "🛂 <b>The doors open soon. Who checks tickets?</b>"
 
 ["bot.doorrem.title_soon"]
 other = "🔴 <b>The doors open in less than 3 hours, and no phone is connected to check tickets.</b>"
@@ -9522,3 +9522,18 @@ other = "Open the controller's link on their phone, or connect your own."
 
 ["bot.doorrem.add_date_btn"]
 other = "➕ Controller: {{.When}} · {{.Name}}"
+
+["bot.scan.on_btn"]
+other = "🔌 Turn on and make a new link"
+
+["bot.scan.err_label_link"]
+other = "The name cannot contain a web address. Type only the name of the controller."
+
+["bot.scan.link_term"]
+other = "The link works for 7 days and for one phone."
+
+["bot.scan.link_term_many"]
+other = "The link works for 7 days."
+
+["bot.scan.link_q_off"]
+other = "<b>{{.Name}}</b>\nThis controller is turned off. A new link turns them on again. What happens to the previous phone?\n\nReplace: the previous phone can no longer check tickets.\nKeep: the previous phone works again, and the new link works only if there is a free place."

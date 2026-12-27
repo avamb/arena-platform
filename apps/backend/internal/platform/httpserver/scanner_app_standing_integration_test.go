@@ -66,7 +66,17 @@ func TestScannerAppStanding_PassAndPhone(t *testing.T) {
 	e.want(t, http.StatusUnprocessableEntity, "scanner_pass.invalid_window", http.MethodPost, create, tok,
 		`{"kind":"standing","controller_name":"Anna","valid_until":"2020-01-01T00:00:00Z"}`)
 
+	e.want(t, http.StatusUnprocessableEntity, "scanner_pass.invalid_name", http.MethodPost, create, tok,
+		`{"kind":"standing","controller_name":"see https://example.test"}`)
+
 	pass, link := e.createPass(t, a.org, tok, `{"kind":"standing","controller_name":"Anna"}`)
+	if link.ExpiresAt == nil || link.ExpiresAt.Sub(time.Now().Add(7*24*time.Hour)).Abs() > time.Minute {
+		t.Fatalf("the link of a standing pass works until %v, want 7 days", link.ExpiresAt)
+	}
+	std, stdLink := e.createPass(t, a.org, tok, `{"controller_name":"Vera","sessions":[`+ma11Session(a.session)+`]}`)
+	if std.ValidUntil == nil || stdLink.ExpiresAt == nil || !stdLink.ExpiresAt.Equal(*std.ValidUntil) {
+		t.Fatalf("the link of a standard pass works until %v, want %v", stdLink.ExpiresAt, std.ValidUntil)
+	}
 	if pass.Kind != "standing" || pass.Label != "Anna" || pass.MaxDevices != 1 || pass.ValidFrom == nil || pass.ValidUntil != nil ||
 		pass.State != "active" || pass.Sessions == nil || len(pass.Sessions) != 0 {
 		t.Fatalf("pass = %+v", pass)
@@ -156,11 +166,10 @@ func TestScannerAppStanding_PassAndPhone(t *testing.T) {
 			t.Fatalf("the old phone before the pairing: %d", st)
 		}
 		next := e.pair(t, l.Code, "")
-		if st := e.meStatus(t, phone.AccessToken); st != http.StatusUnauthorized {
+		// The old phone may still send what it kept, nothing else.
+		e.want(t, http.StatusForbidden, "scanner_app.pass_closed", http.MethodGet, "/v1/scanner-app/sessions", phone.AccessToken, "")
+		if st := e.meStatus(t, phone.AccessToken); st != http.StatusOK {
 			t.Errorf("the old phone after the pairing: %d", st)
-		}
-		if rev, reason := e.deviceRevoke(t, phone.Me.Device.ID); !rev || reason != scannerapp.ReasonDeviceReplaced {
-			t.Errorf("the old phone: revoked %v, %q", rev, reason)
 		}
 		if got := e.audits(t, "v1.scanner_app.device_revoke", phone.Me.Device.ID); len(got) != 1 || got[0].Reason != scannerapp.ReasonDeviceReplaced || got[0].ActorID != next.Me.Device.ID {
 			t.Errorf("audit = %+v", got)
@@ -361,5 +370,44 @@ func TestScannerAppStanding_Overview(t *testing.T) {
 	got, err := scannerapp.ReadOverview(context.Background(), e.srv.pgxPool, a.org, nil, time.Now())
 	if err != nil || len(got.Sessions) != 2 || got.Sessions[0].PhonesConnected != 1 || got.Sessions[0].Controllers[0].PhonesConnected != 0 {
 		t.Errorf("after both phones are gone: %+v, %v", got, err)
+	}
+}
+
+// A phone another one took the place of: it sends what it kept and nothing more.
+func TestScannerAppStanding_ReplacedPhone(t *testing.T) {
+	e := newStandingEnv(t)
+	a := e.fix(t, "A")
+	tok := e.manager(t, a.org)
+	pass, link := e.createPass(t, a.org, tok, `{"kind":"standing","controller_name":"Anna"}`)
+	old := e.pair(t, link.Code, "")
+	kept, keptCode := e.sell(t, a.org, a.session, &a.tier, "Guest")
+	_, askCode := e.sell(t, a.org, a.session, &a.tier, "Guest 2")
+	e.exec(t, `UPDATE scanner_devices SET created_at = now() - interval '1 hour' WHERE pass_id = $1`, pass.ID)
+	e.exec(t, `UPDATE scanner_passes SET valid_from = now() - interval '2 hours' WHERE id = $1`, pass.ID)
+	fresh := e.link(t, a.org, pass.ID, tok, `{"replace_device":true}`)
+	e.sessions(t, old.AccessToken) // works in full until the new phone connects
+	seen := time.Now().Add(-10 * time.Minute)
+	e.pair(t, fresh.Code, "")
+
+	for _, path := range []string{"/v1/scanner-app/sessions", copyPath(a.session, "")} {
+		e.want(t, http.StatusForbidden, "scanner_app.pass_closed", http.MethodGet, path, old.AccessToken, "")
+	}
+	e.want(t, http.StatusForbidden, "scanner_app.pass_closed", http.MethodPost, "/v1/scanner-app/ws-ticket", old.AccessToken, "")
+	if _, body := e.me(t, old.AccessToken, ""); !strings.Contains(body, `"state":"closed"`) {
+		t.Errorf("me of the replaced phone: %s", body)
+	}
+	if r := e.one(t, old.AccessToken, ma13Entry(a.session, askCode)); r.Verdict != "refused" || r.reason() != "pass_closed" {
+		t.Errorf("an online check: %+v", r)
+	}
+	if r := e.one(t, old.AccessToken, ma13Entry(a.session, keptCode).offline(seen, "admitted")); r.Verdict != "admitted" || e.usedAt(t, kept) == nil {
+		t.Errorf("a check kept offline: %+v", r)
+	}
+	st, renewed, out := e.refresh(t, old.RefreshToken)
+	if st != http.StatusOK {
+		t.Fatalf("refresh: %d %s", st, out)
+	}
+	e.want(t, http.StatusForbidden, "scanner_app.pass_closed", http.MethodGet, "/v1/scanner-app/sessions", renewed.AccessToken, "")
+	if n := e.count(t, `SELECT count(*) FROM audit_events WHERE action = 'v1.scanner_app.device_revoke' AND metadata->>'reason' = 'device_replaced' AND metadata->>'org_id' = $1`, a.org.String()); n != 1 {
+		t.Errorf("%d audit rows of the replacement", n)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // ── passes ──────────────────────────────────────────────────────────────────
@@ -132,13 +133,15 @@ func (q *Queries) LockScannerPass(ctx context.Context, passID, orgID uuid.UUID) 
 }
 
 const countLiveScannerDevicesOfPass = `-- name: CountLiveScannerDevicesOfPass :one
-SELECT count(*) FROM scanner_devices WHERE pass_id = $1 AND revoked_at IS NULL
+SELECT count(*) FROM scanner_devices WHERE pass_id = $1 AND revoked_at IS NULL AND replaced_at IS NULL
+  AND  (refresh_expires_at IS NULL OR refresh_expires_at > $2)
 `
 
-// CountLiveScannerDevicesOfPass counts the non-revoked devices of a pass.
-func (q *Queries) CountLiveScannerDevicesOfPass(ctx context.Context, passID uuid.UUID) (int64, error) {
+// CountLiveScannerDevicesOfPass counts the devices that take a place of the pass:
+// not revoked, not replaced, with a refresh token that still works.
+func (q *Queries) CountLiveScannerDevicesOfPass(ctx context.Context, passID uuid.UUID, now time.Time) (int64, error) {
 	var n int64
-	err := q.db.QueryRow(ctx, countLiveScannerDevicesOfPass, passID).Scan(&n)
+	err := q.db.QueryRow(ctx, countLiveScannerDevicesOfPass, passID, now).Scan(&n)
 	return n, err
 }
 
@@ -302,7 +305,9 @@ type ScannerDeviceAuthRow struct {
 	PassKind        *string    `json:"pass_kind"`
 	PassValidFrom   *time.Time `json:"pass_valid_from"`
 	PassValidUntil  *time.Time `json:"pass_valid_until"`
-	PassRevokedAt   *time.Time `json:"pass_revoked_at"`
+	// PassRevokedAt is when the pass was turned off, or when another phone
+	// took the place of the device, whichever came first.
+	PassRevokedAt *time.Time `json:"pass_revoked_at"`
 }
 
 const getScannerDeviceForAuth = `-- name: GetScannerDeviceForAuth :one
@@ -318,7 +323,7 @@ SELECT d.id, d.org_id, d.user_id, d.pass_id, d.label, d.platform, d.last_seen_at
            JOIN   permissions p       ON p.id = rp.permission_id AND p.name = 'scan.perform'
            WHERE  m.user_id = d.user_id AND m.org_id = d.org_id AND m.status = 'active'
              AND  m.role NOT IN ('platform_superadmin', 'platform_operator'))),
-       COALESCE(sp.revoked_at IS NOT NULL, false), sp.kind, sp.valid_from, sp.valid_until, sp.revoked_at
+       COALESCE(sp.revoked_at IS NOT NULL, false), sp.kind, sp.valid_from, sp.valid_until, LEAST(sp.revoked_at, d.replaced_at)
 FROM   scanner_devices d
 JOIN   organizations o ON o.id = d.org_id
 LEFT   JOIN scanner_passes sp ON sp.id = d.pass_id AND sp.org_id = d.org_id
@@ -579,6 +584,40 @@ func (q *Queries) UpdateScannerPassRow(ctx context.Context, passID uuid.UUID, la
 	return err
 }
 
+const replaceScannerDevicesOfPass = `-- name: ReplaceScannerDevicesOfPass :many
+UPDATE scanner_devices
+SET    replaced_at = $2
+WHERE  pass_id = $1 AND revoked_at IS NULL AND replaced_at IS NULL
+RETURNING id
+`
+
+// ReplaceScannerDevicesOfPass marks every live device of a pass replaced at
+// the given moment and returns their ids.
+func (q *Queries) ReplaceScannerDevicesOfPass(ctx context.Context, passID uuid.UUID, at time.Time) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, replaceScannerDevicesOfPass, passID, at)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+const expireScannerDevicesOfPass = `-- name: ExpireScannerDevicesOfPass :many
+UPDATE scanner_devices
+SET    revoked_at = $2, revoke_reason = 'refresh_expired'
+WHERE  pass_id = $1 AND revoked_at IS NULL AND refresh_expires_at <= $2
+RETURNING id
+`
+
+// ExpireScannerDevicesOfPass revokes the devices of a pass whose refresh
+// token has expired (refresh_expired) and returns their ids.
+func (q *Queries) ExpireScannerDevicesOfPass(ctx context.Context, passID uuid.UUID, now time.Time) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, expireScannerDevicesOfPass, passID, now)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
 const clearScannerPairingCodeReplace = `-- name: ClearScannerPairingCodeReplace :exec
 UPDATE scanner_pairing_codes SET replace_device = false WHERE id = $1
 `
@@ -669,7 +708,8 @@ func scanScannerPassFull(row interface{ Scan(dest ...any) error }) (ScannerPassF
 
 const listScannerPassesOfOrg = `-- name: ListScannerPassesOfOrg :many
 SELECT p.id, p.org_id, p.label, p.kind, p.valid_from, p.valid_until, p.max_devices, p.created_at, p.revoked_at,
-       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL),
+       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL AND d.replaced_at IS NULL
+          AND (d.refresh_expires_at IS NULL OR d.refresh_expires_at > $4)),
        p.show_guest_names, p.controller_name
 FROM   scanner_passes p
 WHERE  p.org_id = $1
@@ -686,8 +726,8 @@ LIMIT  $3
 // ListScannerPassesOfOrg lists the passes of orgID, newest first, revoked
 // ones included. A non-nil eventID keeps only the passes with a live date of
 // that event of orgID.
-func (q *Queries) ListScannerPassesOfOrg(ctx context.Context, orgID uuid.UUID, eventID *uuid.UUID, limit int32) ([]ScannerPassFullRow, error) {
-	rows, err := q.db.Query(ctx, listScannerPassesOfOrg, orgID, eventID, limit)
+func (q *Queries) ListScannerPassesOfOrg(ctx context.Context, orgID uuid.UUID, eventID *uuid.UUID, limit int32, now time.Time) ([]ScannerPassFullRow, error) {
+	rows, err := q.db.Query(ctx, listScannerPassesOfOrg, orgID, eventID, limit, now)
 	if err != nil {
 		return nil, err
 	}
@@ -705,7 +745,8 @@ func (q *Queries) ListScannerPassesOfOrg(ctx context.Context, orgID uuid.UUID, e
 
 const getScannerPassFull = `-- name: GetScannerPassFull :one
 SELECT p.id, p.org_id, p.label, p.kind, p.valid_from, p.valid_until, p.max_devices, p.created_at, p.revoked_at,
-       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL),
+       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL AND d.replaced_at IS NULL
+          AND (d.refresh_expires_at IS NULL OR d.refresh_expires_at > $3)),
        p.show_guest_names, p.controller_name
 FROM   scanner_passes p
 WHERE  p.id = $1 AND p.org_id = $2
@@ -713,8 +754,8 @@ WHERE  p.id = $1 AND p.org_id = $2
 
 // GetScannerPassFull reads one pass of orgID; a foreign pass is
 // pgx.ErrNoRows.
-func (q *Queries) GetScannerPassFull(ctx context.Context, passID, orgID uuid.UUID) (ScannerPassFullRow, error) {
-	return scanScannerPassFull(q.db.QueryRow(ctx, getScannerPassFull, passID, orgID))
+func (q *Queries) GetScannerPassFull(ctx context.Context, passID, orgID uuid.UUID, now time.Time) (ScannerPassFullRow, error) {
+	return scanScannerPassFull(q.db.QueryRow(ctx, getScannerPassFull, passID, orgID, now))
 }
 
 // ScannerPassSessionOfPassRow is one date of one of several passes.
@@ -772,13 +813,15 @@ type ScannerPassDeviceRow struct {
 const listLiveScannerDevicesOfPasses = `-- name: ListLiveScannerDevicesOfPasses :many
 SELECT pass_id, id, controller_name, label, platform, created_at, last_seen_at
 FROM   scanner_devices
-WHERE  pass_id = ANY($1::uuid[]) AND org_id = $2 AND revoked_at IS NULL
+WHERE  pass_id = ANY($1::uuid[]) AND org_id = $2 AND revoked_at IS NULL AND replaced_at IS NULL
+  AND  (refresh_expires_at IS NULL OR refresh_expires_at > $3)
 ORDER  BY pass_id, created_at, id
 `
 
-// ListLiveScannerDevicesOfPasses lists the non-revoked devices of the passes.
-func (q *Queries) ListLiveScannerDevicesOfPasses(ctx context.Context, passIDs []uuid.UUID, orgID uuid.UUID) ([]ScannerPassDeviceRow, error) {
-	rows, err := q.db.Query(ctx, listLiveScannerDevicesOfPasses, passIDs, orgID)
+// ListLiveScannerDevicesOfPasses lists the devices of the passes that take a
+// place (CountLiveScannerDevicesOfPass).
+func (q *Queries) ListLiveScannerDevicesOfPasses(ctx context.Context, passIDs []uuid.UUID, orgID uuid.UUID, now time.Time) ([]ScannerPassDeviceRow, error) {
+	rows, err := q.db.Query(ctx, listLiveScannerDevicesOfPasses, passIDs, orgID, now)
 	if err != nil {
 		return nil, err
 	}
@@ -869,7 +912,10 @@ type ScannerDeviceRefreshRow struct {
 	PassRevoked          bool       `json:"pass_revoked"`
 	PassKind             *string    `json:"pass_kind"`
 	PassValidUntil       *time.Time `json:"pass_valid_until"`
-	PassRevokedAt        *time.Time `json:"pass_revoked_at"`
+	// PassRevokedAt is when the pass was turned off, or when another phone
+	// took the place of the device (ReplacedAt), whichever came first.
+	PassRevokedAt *time.Time `json:"pass_revoked_at"`
+	ReplacedAt    *time.Time `json:"replaced_at"`
 }
 
 const lockScannerDeviceForRefresh = `-- name: LockScannerDeviceForRefresh :one
@@ -885,7 +931,7 @@ SELECT d.id, d.org_id, d.user_id, d.pass_id, d.refresh_token_hash, d.prev_refres
            JOIN   permissions p       ON p.id = rp.permission_id AND p.name = 'scan.perform'
            WHERE  m.user_id = d.user_id AND m.org_id = d.org_id AND m.status = 'active'
              AND  m.role NOT IN ('platform_superadmin', 'platform_operator'))),
-       COALESCE(sp.revoked_at IS NOT NULL, false), sp.kind, sp.valid_until, sp.revoked_at
+       COALESCE(sp.revoked_at IS NOT NULL, false), sp.kind, sp.valid_until, LEAST(sp.revoked_at, d.replaced_at), d.replaced_at
 FROM   scanner_devices d
 JOIN   organizations o ON o.id = d.org_id
 LEFT   JOIN scanner_passes sp ON sp.id = d.pass_id AND sp.org_id = d.org_id
@@ -900,7 +946,7 @@ func (q *Queries) LockScannerDeviceForRefresh(ctx context.Context, id uuid.UUID)
 	err := q.db.QueryRow(ctx, lockScannerDeviceForRefresh, id).Scan(
 		&r.ID, &r.OrgID, &r.UserID, &r.PassID, &r.RefreshTokenHash, &r.PrevRefreshTokenHash,
 		&r.PairConfirmed, &r.RefreshExpiresAt, &r.RevokedAt, &r.RevokeReason,
-		&r.OrgArchived, &r.UserCanScan, &r.PassRevoked, &r.PassKind, &r.PassValidUntil, &r.PassRevokedAt)
+		&r.OrgArchived, &r.UserCanScan, &r.PassRevoked, &r.PassKind, &r.PassValidUntil, &r.PassRevokedAt, &r.ReplacedAt)
 	return r, err
 }
 
@@ -1002,7 +1048,7 @@ const listScannerDevicesOfOrg = `-- name: ListScannerDevicesOfOrg :many
 SELECT d.id, d.user_id, d.pass_id, sp.label, d.label, d.platform, d.controller_name, d.created_at, d.last_seen_at
 FROM   scanner_devices d
 LEFT   JOIN scanner_passes sp ON sp.id = d.pass_id AND sp.org_id = d.org_id
-WHERE  d.org_id = $1 AND d.revoked_at IS NULL
+WHERE  d.org_id = $1 AND d.revoked_at IS NULL AND d.replaced_at IS NULL
   AND  ($2::uuid IS NULL OR d.user_id = $2::uuid)
 ORDER  BY d.created_at DESC, d.id
 `

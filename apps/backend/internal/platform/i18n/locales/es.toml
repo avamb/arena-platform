@@ -8369,7 +8369,7 @@ other = "teléfonos: {{.N}} de {{.Total}}"
 other = "Fechas: {{.Count}}"
 
 ["bot.scan.note_off"]
-other = "Desactivado. El teléfono puede enviar sus últimos escaneos durante 24 horas. Para activarlo de nuevo, pulsa «Nuevo enlace»."
+other = "Desactivado. El teléfono puede enviar sus últimos escaneos durante 24 horas. Para activarlo de nuevo, pulsa «Activar y crear un enlace nuevo»."
 
 ["bot.scan.note_closed"]
 other = "El tiempo de trabajo ha terminado. El teléfono puede enviar sus últimos escaneos durante 24 horas. Para abrirlo de nuevo, amplía el tiempo en Ajustes."
@@ -8408,7 +8408,7 @@ other = "Atrás"
 other = "Confirmar"
 
 ["bot.scan.off_done"]
-other = "Desactivado. El teléfono puede enviar escaneos durante 24 horas. Para activarlo de nuevo, pulsa «Nuevo enlace»."
+other = "Desactivado. El teléfono puede enviar escaneos durante 24 horas. Para activarlo de nuevo, pulsa «Activar y crear un enlace nuevo»."
 
 ["bot.scan.ext_done"]
 other = "Listo. Funciona hasta {{.Until}}."
@@ -8438,7 +8438,7 @@ other = "Quitar: {{.Name}}"
 other = "Teléfono quitado. El enlace anterior ya no funciona; crea uno nuevo para conectar."
 
 ["bot.scan.err_revoked"]
-other = "Este controlador está desactivado. Pulsa «Nuevo enlace» para activarlo."
+other = "Este controlador está desactivado. Pulsa «Activar y crear un enlace nuevo» para activarlo."
 
 ["bot.scan.err_window_ended"]
 other = "El tiempo de trabajo ha terminado. Amplíalo primero y luego crea un enlace."
@@ -9224,7 +9224,7 @@ other = "➕ Añadir otro controlador"
 other = "👤 {{.Name}}"
 
 ["bot.scan.link_q"]
-other = "<b>{{.Name}}</b>\nTeléfonos conectados: {{.N}} de {{.Total}}. ¿Qué pasa con el teléfono conectado?\n\nSustituir: cuando un teléfono nuevo se conecte con el nuevo enlace, el anterior deja de funcionar.\nConservar: el anterior sigue funcionando y el nuevo enlace solo sirve si queda un hueco libre."
+other = "<b>{{.Name}}</b>\nTeléfonos conectados: {{.N}} de {{.Total}}. ¿Qué pasa con el teléfono conectado?\n\nSustituir: el anterior controla entradas hasta que se conecte el nuevo. Después, durante 24 horas, solo puede enviar los controles que hizo sin conexión.\nConservar: el anterior sigue funcionando y el nuevo enlace solo sirve si queda un hueco libre."
 
 ["bot.scan.link_keep_btn"]
 other = "Conservar el teléfono anterior"
@@ -9320,7 +9320,7 @@ other = "Quién escanea las entradas de este evento. Añade un controlador y env
 other = "Las personas que escanean entradas: puntuales para una fecha y permanentes para todos los eventos. Añade, envía el enlace y desactiva."
 
 ["bot.doorrem.title_day"]
-other = "🛂 <b>Faltan menos de 24 horas para abrir puertas. ¿Quién controla las entradas?</b>"
+other = "🛂 <b>Las puertas abren pronto. ¿Quién controla las entradas?</b>"
 
 ["bot.doorrem.title_soon"]
 other = "🔴 <b>Faltan menos de 3 horas para abrir puertas y no hay ningún teléfono conectado para controlar las entradas.</b>"
@@ -9354,3 +9354,18 @@ other = "Abre el enlace del controlador en su teléfono o conecta el tuyo."
 
 ["bot.doorrem.add_date_btn"]
 other = "➕ Controlador: {{.When}} · {{.Name}}"
+
+["bot.scan.on_btn"]
+other = "🔌 Activar y crear un enlace nuevo"
+
+["bot.scan.err_label_link"]
+other = "El nombre no puede contener una dirección web. Escribe solo el nombre del controlador."
+
+["bot.scan.link_term"]
+other = "El enlace funciona 7 días y para un solo teléfono."
+
+["bot.scan.link_term_many"]
+other = "El enlace funciona 7 días."
+
+["bot.scan.link_q_off"]
+other = "<b>{{.Name}}</b>\nEste controlador está desactivado. Un enlace nuevo lo activa de nuevo. ¿Qué pasa con el teléfono anterior?\n\nSustituir: el teléfono anterior ya no podrá controlar entradas.\nConservar: el teléfono anterior vuelve a funcionar y el nuevo enlace solo sirve si queda un hueco libre."

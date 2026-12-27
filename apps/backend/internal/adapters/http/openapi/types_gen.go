@@ -21033,7 +21033,8 @@ type ScannerAppPairResponse struct {
 	// Me The same body as `GET /v1/scanner-app/me` for the new device.
 	Me ScannerAppMeResponse `json:"me"`
 
-	// RefreshExpiresAt When the refresh token stops working (30 days, renewed on every refresh), in UTC.
+	// RefreshExpiresAt When the refresh token stops working, in UTC: 400 days for a phone of
+	// a `standing` pass, 30 days for any other. Renewed on every refresh.
 	RefreshExpiresAt time.Time `json:"refresh_expires_at"`
 
 	// RefreshToken Refresh token of the device (`sdr_` and 43 characters). It is never
@@ -21214,7 +21215,7 @@ type ScannerAppScanRecord struct {
 
 // ScannerAppScanResult The answer to one record, always with the `scan_id` of the request.
 type ScannerAppScanResult struct {
-	// AllowedGates For `wrong_gate`, the names of the other passes that take the category; otherwise null.
+	// AllowedGates For `wrong_gate`, the names of the other passes that take the category (never the name of a controller, nor a `standing` pass); otherwise null.
 	AllowedGates *[]string `json:"allowed_gates"`
 
 	// Conflict True when the pass turned out not to be the first one in time (facts from the queue).
@@ -21429,7 +21430,8 @@ type ScannerAppTokenPair struct {
 	// AccessToken New access token of the device, valid for one hour.
 	AccessToken string `json:"access_token"`
 
-	// RefreshExpiresAt When the new refresh token stops working, in UTC.
+	// RefreshExpiresAt When the new refresh token stops working, in UTC: 400 days for a phone
+	// of a `standing` pass, 30 days for any other.
 	RefreshExpiresAt time.Time `json:"refresh_expires_at"`
 
 	// RefreshToken New refresh token of the device.
@@ -21569,9 +21571,11 @@ type ScannerPairingLink struct {
 	// Code The pairing code, 8 characters.
 	Code string `json:"code"`
 
-	// ExpiresAt When an organizer's code stops working (15 minutes), in UTC. Absent
-	// for the code of a controller pass, which works until the pass
-	// window ends.
+	// ExpiresAt When the code stops working, in UTC: 15 minutes for an organizer's
+	// own phone, the end of the window for a `standard` pass, 7 days (or
+	// the end of the pass, when it comes first) for a `standing` one.
+	// Absent for a demo pass. The code of a `standing` pass also stops
+	// working once the pass has all its phones.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 
 	// Link The pairing link `<API host>/scan/pair#<code>`; the same address is in the QR picture.
@@ -21583,7 +21587,8 @@ type ScannerPairingLink struct {
 
 // ScannerPass A controller pass with its dates and its live devices ("accepted N of M").
 type ScannerPass struct {
-	// Accepted How many live phones use the pass now (N).
+	// Accepted How many phones take a place of the pass now (N). A replaced phone
+	// and a phone that was not used until its refresh token expired take none.
 	Accepted int `json:"accepted"`
 
 	// ClosedAt When the pass closed, in UTC: `revoked_at`, or `valid_until` when
@@ -21727,9 +21732,12 @@ type ScannerPassEmailResponse struct {
 // ScannerPassLinkRequest Optional body of `POST .../scanner/passes/{pass_id}/link`.
 type ScannerPassLinkRequest struct {
 	// ReplaceDevice True: the first phone paired with the new link takes the place of
-	// the phones already on the pass, which are revoked at that moment.
-	// Until then they keep working. After it the link is an ordinary
-	// one. Default false.
+	// the phones already on the pass. Until then they keep working; from
+	// that moment they may only send what they checked before, for 24
+	// hours, and are then revoked (`device_replaced`). When the pass is
+	// turned off at the time of the request, its phones are replaced at
+	// once and never work in full again. After the pairing the link is
+	// an ordinary one. Default false.
 	ReplaceDevice *bool `json:"replace_device,omitempty"`
 }
 

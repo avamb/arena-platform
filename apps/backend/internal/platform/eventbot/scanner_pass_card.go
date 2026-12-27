@@ -75,7 +75,10 @@ func (b *Bot) spCardKeyboard(loc string, p ScannerPass) [][]models.InlineKeyboar
 		rows = append(rows, []models.InlineKeyboardButton{btn("bot.scan.send_btn", "sp:snd:"+pid), btn("bot.scan.link_btn", "sp:ln:"+pid)})
 		rows = append(rows, []models.InlineKeyboardButton{btn("bot.scan.cfg_btn", "sp:cfg:"+pid), btn("bot.scan.off_btn", "sp:off:"+pid)})
 	} else {
-		rows = append(rows, []models.InlineKeyboardButton{btn("bot.scan.link_btn", "sp:ln:"+pid), btn("bot.scan.cfg_btn", "sp:cfg:"+pid)})
+		if status == "off" {
+			rows = append(rows, []models.InlineKeyboardButton{btn("bot.scan.on_btn", "sp:on:"+pid)})
+		}
+		rows = append(rows, []models.InlineKeyboardButton{btn("bot.scan.cfg_btn", "sp:cfg:"+pid)})
 	}
 	rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.devs_btn", map[string]any{"N": p.Accepted}), "sp:dv:"+pid))
 	back := "sp:h"

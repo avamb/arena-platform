@@ -48,7 +48,8 @@ WHERE  id = $1 AND org_id = $2
 FOR UPDATE;
 
 -- name: CountLiveScannerDevicesOfPass :one
-SELECT count(*) FROM scanner_devices WHERE pass_id = $1 AND revoked_at IS NULL;
+SELECT count(*) FROM scanner_devices WHERE pass_id = $1 AND revoked_at IS NULL AND replaced_at IS NULL
+  AND  (refresh_expires_at IS NULL OR refresh_expires_at > $2);
 
 -- name: RevokeScannerPass :execrows
 UPDATE scanner_passes
@@ -105,7 +106,7 @@ SELECT d.id, d.org_id, d.user_id, d.pass_id, d.label, d.platform, d.last_seen_at
            JOIN   permissions p       ON p.id = rp.permission_id AND p.name = 'scan.perform'
            WHERE  m.user_id = d.user_id AND m.org_id = d.org_id AND m.status = 'active'
              AND  m.role NOT IN ('platform_superadmin', 'platform_operator'))),
-       COALESCE(sp.revoked_at IS NOT NULL, false), sp.kind, sp.valid_from, sp.valid_until, sp.revoked_at
+       COALESCE(sp.revoked_at IS NOT NULL, false), sp.kind, sp.valid_from, sp.valid_until, LEAST(sp.revoked_at, d.replaced_at)
 FROM   scanner_devices d
 JOIN   organizations o ON o.id = d.org_id
 LEFT   JOIN scanner_passes sp ON sp.id = d.pass_id AND sp.org_id = d.org_id
@@ -185,6 +186,18 @@ SET    revoked_at = $2, revoked_by_user_id = $3, revoke_reason = $4
 WHERE  pass_id = $1 AND revoked_at IS NULL
 RETURNING id;
 
+-- name: ReplaceScannerDevicesOfPass :many
+UPDATE scanner_devices
+SET    replaced_at = $2
+WHERE  pass_id = $1 AND revoked_at IS NULL AND replaced_at IS NULL
+RETURNING id;
+
+-- name: ExpireScannerDevicesOfPass :many
+UPDATE scanner_devices
+SET    revoked_at = $2, revoke_reason = 'refresh_expired'
+WHERE  pass_id = $1 AND revoked_at IS NULL AND refresh_expires_at <= $2
+RETURNING id;
+
 -- name: ClearScannerPairingCodeReplace :exec
 UPDATE scanner_pairing_codes SET replace_device = false WHERE id = $1;
 
@@ -195,7 +208,8 @@ WHERE  pass_id = $1 AND revoked_at IS NULL AND controller_name <> $2;
 
 -- name: ListScannerPassesOfOrg :many
 SELECT p.id, p.org_id, p.label, p.kind, p.valid_from, p.valid_until, p.max_devices, p.created_at, p.revoked_at,
-       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL),
+       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL AND d.replaced_at IS NULL
+          AND (d.refresh_expires_at IS NULL OR d.refresh_expires_at > $4)),
        p.show_guest_names, p.controller_name
 FROM   scanner_passes p
 WHERE  p.org_id = $1
@@ -210,7 +224,8 @@ LIMIT  $3;
 
 -- name: GetScannerPassFull :one
 SELECT p.id, p.org_id, p.label, p.kind, p.valid_from, p.valid_until, p.max_devices, p.created_at, p.revoked_at,
-       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL),
+       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL AND d.replaced_at IS NULL
+          AND (d.refresh_expires_at IS NULL OR d.refresh_expires_at > $3)),
        p.show_guest_names, p.controller_name
 FROM   scanner_passes p
 WHERE  p.id = $1 AND p.org_id = $2;
@@ -232,7 +247,8 @@ ORDER  BY ps.pass_id, s.start_at, ps.session_id;
 -- name: ListLiveScannerDevicesOfPasses :many
 SELECT pass_id, id, controller_name, label, platform, created_at, last_seen_at
 FROM   scanner_devices
-WHERE  pass_id = ANY($1::uuid[]) AND org_id = $2 AND revoked_at IS NULL
+WHERE  pass_id = ANY($1::uuid[]) AND org_id = $2 AND revoked_at IS NULL AND replaced_at IS NULL
+  AND  (refresh_expires_at IS NULL OR refresh_expires_at > $3)
 ORDER  BY pass_id, created_at, id;
 
 -- name: ScannerSessionsWindow :one
@@ -270,7 +286,7 @@ SELECT d.id, d.org_id, d.user_id, d.pass_id, d.refresh_token_hash, d.prev_refres
            JOIN   permissions p       ON p.id = rp.permission_id AND p.name = 'scan.perform'
            WHERE  m.user_id = d.user_id AND m.org_id = d.org_id AND m.status = 'active'
              AND  m.role NOT IN ('platform_superadmin', 'platform_operator'))),
-       COALESCE(sp.revoked_at IS NOT NULL, false), sp.kind, sp.valid_until, sp.revoked_at
+       COALESCE(sp.revoked_at IS NOT NULL, false), sp.kind, sp.valid_until, LEAST(sp.revoked_at, d.replaced_at), d.replaced_at
 FROM   scanner_devices d
 JOIN   organizations o ON o.id = d.org_id
 LEFT   JOIN scanner_passes sp ON sp.id = d.pass_id AND sp.org_id = d.org_id
@@ -317,7 +333,7 @@ SELECT count(*) FROM upd;
 SELECT d.id, d.user_id, d.pass_id, sp.label, d.label, d.platform, d.controller_name, d.created_at, d.last_seen_at
 FROM   scanner_devices d
 LEFT   JOIN scanner_passes sp ON sp.id = d.pass_id AND sp.org_id = d.org_id
-WHERE  d.org_id = $1 AND d.revoked_at IS NULL
+WHERE  d.org_id = $1 AND d.revoked_at IS NULL AND d.replaced_at IS NULL
   AND  ($2::uuid IS NULL OR d.user_id = $2::uuid)
 ORDER  BY d.created_at DESC, d.id;
 

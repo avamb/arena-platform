@@ -53,7 +53,9 @@ type PassEmailPayload struct {
 	MoreDates int `json:"more_dates,omitempty"`
 	// ValidUntil is nil for a pass that works until it is turned off.
 	ValidUntil *time.Time `json:"valid_until,omitempty"`
-	// Timezone is the zone ValidUntil is shown in; empty: UTC.
+	// LinkUntil is when the link stops working; nil: with the access.
+	LinkUntil *time.Time `json:"link_until,omitempty"`
+	// Timezone is the zone ValidUntil and LinkUntil are shown in; empty: UTC.
 	Timezone string `json:"timezone,omitempty"`
 	Locale   string `json:"locale,omitempty"`
 }
@@ -98,27 +100,16 @@ type SendPassEmailParams struct {
 func SendPassEmail(ctx context.Context, db TxDB, params SendPassEmailParams, now time.Time) error {
 	return inTx(ctx, db, func(tx pgx.Tx) error {
 		q := gen.New(tx)
-		p, err := q.GetScannerPassFull(ctx, params.PassID, params.OrgID)
+		p, err := q.GetScannerPassFull(ctx, params.PassID, params.OrgID, now)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrPassNotFound
 		}
 		if err != nil {
 			return fmt.Errorf("scannerapp: read pass: %w", err)
 		}
-		code, ok := NormalizeCode(params.Code)
-		if !ok {
-			return ErrInvalidPassCode
-		}
-		c, err := q.GetScannerPairingCode(ctx, HashCode(code))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrInvalidPassCode
-		}
+		code, exp, err := livePassCode(ctx, q, p, params.Code, now)
 		if err != nil {
-			return fmt.Errorf("scannerapp: read code: %w", err)
-		}
-		_, closed := ClosureOf(p.Kind, p.ValidUntil, p.RevokedAt, now)
-		if c.PassID == nil || *c.PassID != p.ID || c.OrgID != p.OrgID || c.OrgArchived || !c.ExpiresAt.After(now) || closed {
-			return ErrInvalidPassCode
+			return err
 		}
 		if err := takePassEmailPlace(ctx, q, p.OrgID, p.ID, params.Email, now); err != nil {
 			return err
@@ -128,6 +119,7 @@ func SendPassEmail(ctx context.Context, db TxDB, params SendPassEmailParams, now
 			return err
 		}
 		payload.Email, payload.Code = params.Email, code
+		payload.LinkUntil = utcPtr(codeWorksUntil(p.Kind, exp, p.ValidUntil))
 		if l := strings.TrimSpace(params.Locale); l != "" {
 			payload.Locale = l
 		}
@@ -136,6 +128,57 @@ func SendPassEmail(ctx context.Context, db TxDB, params SendPassEmailParams, now
 		}
 		return nil
 	})
+}
+
+// livePassCode is the normalized code when it is the live pairing code of
+// exactly this open pass, with its expiry; ErrInvalidPassCode otherwise.
+func livePassCode(ctx context.Context, q *gen.Queries, p gen.ScannerPassFullRow, raw string, now time.Time) (string, time.Time, error) {
+	code, ok := NormalizeCode(raw)
+	if !ok {
+		return "", time.Time{}, ErrInvalidPassCode
+	}
+	c, err := q.GetScannerPairingCode(ctx, HashCode(code))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", time.Time{}, ErrInvalidPassCode
+	}
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("scannerapp: read code: %w", err)
+	}
+	_, closed := ClosureOf(p.Kind, p.ValidUntil, p.RevokedAt, now)
+	if c.PassID == nil || *c.PassID != p.ID || c.OrgID != p.OrgID || c.OrgArchived || !c.ExpiresAt.After(now) || closed {
+		return "", time.Time{}, ErrInvalidPassCode
+	}
+	return code, c.ExpiresAt, nil
+}
+
+// PassCodeLive reports whether the code still opens the pass at now. The
+// worker asks right before it sends the letter: the pass may have been turned
+// off, or a newer link made, while the job waited.
+func PassCodeLive(ctx context.Context, db gen.DBTX, passID uuid.UUID, code string, now time.Time) (bool, error) {
+	normal, ok := NormalizeCode(code)
+	if !ok {
+		return false, nil
+	}
+	q := gen.New(db)
+	c, err := q.GetScannerPairingCode(ctx, HashCode(normal))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("scannerapp: read code: %w", err)
+	}
+	p, err := q.GetScannerPassFull(ctx, passID, c.OrgID, now)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("scannerapp: read pass: %w", err)
+	}
+	_, _, err = livePassCode(ctx, q, p, normal, now)
+	if errors.Is(err, ErrInvalidPassCode) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // takePassEmailPlace counts the letters of the last hour and records a new

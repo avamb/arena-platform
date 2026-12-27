@@ -581,7 +581,7 @@ func TestScannerAppMA11_Passes(t *testing.T) {
 		if p.ValidFrom == nil || !p.ValidFrom.Equal(s1.Add(-scannerapp.PassWindowBefore)) || p.ValidUntil == nil || !p.ValidUntil.Equal(s2.Add(scannerapp.PassWindowAfter)) {
 			t.Fatalf("window = %v .. %v, want %v .. %v", p.ValidFrom, p.ValidUntil, s1.Add(-scannerapp.PassWindowBefore), s2.Add(scannerapp.PassWindowAfter))
 		}
-		if link.Code == "" || link.QRPNG == nil || link.ExpiresAt != nil {
+		if link.Code == "" || link.QRPNG == nil || link.ExpiresAt == nil || !link.ExpiresAt.Equal(*p.ValidUntil) {
 			t.Fatalf("pass link = %+v", link)
 		}
 		e.pair(t, link.Code, "Anna")

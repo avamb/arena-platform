@@ -42,6 +42,7 @@ type RefreshResult struct {
 //     refresh_expired, org_archived, membership_ended, pass_revoked or
 //     pass_ended. A closed pass revokes its devices only once its upload
 //     term ended (DeviceStateOf): pass_revoked when it was turned off,
+//     device_replaced when another phone took the place of the device,
 //     pass_ended when its window ended.
 //
 // Inside the upload term of a closed pass the refresh succeeds and the new
@@ -204,6 +205,9 @@ func refreshRefusal(row gen.ScannerDeviceRefreshRow, now time.Time) (string, *ti
 		}
 		_, c, err := DeviceStateOf(*row.PassKind, row.PassValidUntil, row.PassRevokedAt, now)
 		if err != nil {
+			if c != nil && c.Revoked && row.ReplacedAt != nil && row.ReplacedAt.Equal(c.ClosedAt) {
+				return ReasonDeviceReplaced, nil
+			}
 			if c != nil && c.Revoked {
 				return ReasonPassRevoked, nil
 			}

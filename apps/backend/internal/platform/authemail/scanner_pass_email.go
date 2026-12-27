@@ -16,7 +16,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	emailadapter "github.com/abhteam/arena_new/apps/backend/internal/adapters/email"
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/scannerapp"
 )
 
@@ -31,6 +34,7 @@ type scannerPassText struct {
 	steps               []string // first: %[1]s = Android, %[2]s = iPhone
 	button, fallback    string
 	validUntil, validOn string // validUntil: %s = date
+	linkUntil           string // %s = date
 	ignore, auto        string
 	when                string // %[1]d day, %[2]s month, %[3]d year, %[4]s time, %[5]s zone
 }
@@ -56,6 +60,7 @@ var scannerPassTexts = map[string]scannerPassText{
 		fallback:   "If the button does not work, open this link on the phone:",
 		validUntil: "The access works until %s.",
 		validOn:    "The access works until the organizer turns it off.",
+		linkUntil:  "You can connect with this link until %s. After that, ask the organizer for a new one.",
 		ignore:     "Do not forward this letter: the link gives access to ticket checking. If you were not expecting it, do nothing.",
 		auto:       "This letter was sent automatically. Please do not reply to it.",
 		when:       "%[2]s %[1]d, %[3]d, %[4]s (%[5]s)",
@@ -80,6 +85,7 @@ var scannerPassTexts = map[string]scannerPassText{
 		fallback:   "Если кнопка не работает, откройте на телефоне эту ссылку:",
 		validUntil: "Доступ действует до %s.",
 		validOn:    "Доступ действует, пока организатор его не отключит.",
+		linkUntil:  "Ссылка подходит для подключения до %s. Потом попросите у организатора новую.",
 		ignore:     "Не пересылайте это письмо: ссылка даёт доступ к проверке билетов. Если вы его не ждали, ничего не делайте.",
 		auto:       "Письмо отправлено автоматически. Отвечать на него не нужно.",
 		when:       "%[1]d %[2]s %[3]d, %[4]s (%[5]s)",
@@ -104,6 +110,7 @@ var scannerPassTexts = map[string]scannerPassText{
 		fallback:   "Якщо кнопка не працює, відкрийте на телефоні це посилання:",
 		validUntil: "Доступ діє до %s.",
 		validOn:    "Доступ діє, доки організатор його не вимкне.",
+		linkUntil:  "Посилання підходить для підключення до %s. Потім попросіть в організатора нове.",
 		ignore:     "Не пересилайте цей лист: посилання дає доступ до перевірки квитків. Якщо ви його не очікували, нічого не робіть.",
 		auto:       "Лист надіслано автоматично. Відповідати на нього не потрібно.",
 		when:       "%[1]d %[2]s %[3]d, %[4]s (%[5]s)",
@@ -128,6 +135,7 @@ var scannerPassTexts = map[string]scannerPassText{
 		fallback:   "Si el botón no funciona, abre este enlace en el teléfono:",
 		validUntil: "El acceso funciona hasta el %s.",
 		validOn:    "El acceso funciona hasta que el organizador lo desactive.",
+		linkUntil:  "El enlace sirve para conectar el teléfono hasta el %s. Después, pide uno nuevo al organizador.",
 		ignore:     "No reenvíes este correo: el enlace da acceso al control de entradas. Si no lo esperabas, no hagas nada.",
 		auto:       "Este correo se envió automáticamente. No hace falta responder.",
 		when:       "%[1]d de %[2]s de %[3]d, %[4]s (%[5]s)",
@@ -183,14 +191,33 @@ func renderScannerPassEmail(p scannerapp.PassEmailPayload, link string) (subject
 	if p.ValidUntil != nil {
 		valid = fmt.Sprintf(t.validUntil, scannerPassWhen(lang, *p.ValidUntil, p.Timezone))
 	}
-	l.after = []string{valid, t.ignore}
+	l.after = []string{valid}
+	if p.LinkUntil != nil && (p.ValidUntil == nil || p.LinkUntil.Before(*p.ValidUntil)) {
+		l.after = append(l.after, fmt.Sprintf(t.linkUntil, scannerPassWhen(lang, *p.LinkUntil, p.Timezone)))
+	}
+	l.after = append(l.after, t.ignore)
 	l.footer = []string{t.auto}
 	return l.subject, l.html(link), l.text(link)
+}
+
+// PassCodeChecker tells whether a pairing code still opens its pass.
+type PassCodeChecker interface {
+	PassCodeLive(ctx context.Context, passID uuid.UUID, code string, now time.Time) (bool, error)
+}
+
+// PGPassCodes implements PassCodeChecker over the scanner tables.
+type PGPassCodes struct{ DB gen.DBTX }
+
+// PassCodeLive implements PassCodeChecker.
+func (p PGPassCodes) PassCodeLive(ctx context.Context, passID uuid.UUID, code string, now time.Time) (bool, error) {
+	return scannerapp.PassCodeLive(ctx, p.DB, passID, code, now)
 }
 
 // HandleScannerPassEmail is the worker.HandlerFunc for scanner.pass_email. A
 // handler built without APIPublicURL cannot build the link and returns an
 // error, so the job retries instead of mailing a dead one.
+// A pass turned off, or a code replaced or used up, while the job waited: the
+// job ends without a letter.
 func (h *Handler) HandleScannerPassEmail(ctx context.Context, payload []byte) error {
 	var p scannerapp.PassEmailPayload
 	if err := json.Unmarshal(payload, &p); err != nil {
@@ -201,6 +228,20 @@ func (h *Handler) HandleScannerPassEmail(ctx context.Context, payload []byte) er
 	}
 	if h.apiPublicURL == "" {
 		return fmt.Errorf("authemail: scanner pass e-mail needs API_PUBLIC_URL")
+	}
+	if h.passCodes != nil {
+		passID, err := uuid.Parse(p.PassID)
+		if err != nil {
+			return fmt.Errorf("authemail: scanner pass payload has a wrong pass id")
+		}
+		live, err := h.passCodes.PassCodeLive(ctx, passID, p.Code, h.now())
+		if err != nil {
+			return fmt.Errorf("authemail: check the code of pass %s: %w", p.PassID, err)
+		}
+		if !live {
+			h.logger.Info("authemail: scanner pass email not sent, its link no longer works", slog.String("pass_id", p.PassID))
+			return nil
+		}
 	}
 	subject, htmlBody, textBody := renderScannerPassEmail(p, scannerapp.PairLink(h.apiPublicURL, p.Code))
 

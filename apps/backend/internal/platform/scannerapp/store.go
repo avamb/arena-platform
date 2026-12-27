@@ -104,7 +104,8 @@ type Device struct {
 	// PairConfirmed is false from a refresh until the device first uses the
 	// new access token; the device-token middleware then calls ConfirmPair.
 	PairConfirmed bool
-	// State is StateActive, or StateUploadOnly for a device of a closed pass
+	// State is StateActive, or StateUploadOnly for a device of a closed pass,
+	// or one whose place another phone took,
 	// inside its upload term (DeviceStateOf).
 	State DeviceState
 	// PassClosedAt and PassUploadUntil are set for StateUploadOnly only.
@@ -349,6 +350,9 @@ func CreatePass(ctx context.Context, db TxDB, params CreatePassParams, now time.
 	}
 	if label == "" || len([]rune(label)) > MaxLabelLen || len([]rune(controller)) > MaxLabelLen || params.MaxDevices < 1 || params.MaxDevices > 1<<20 {
 		return uuid.Nil, ErrInvalidPass
+	}
+	if namesAddress(controller) {
+		return uuid.Nil, ErrInvalidName
 	}
 	switch kind {
 	case PassKindDemo:
@@ -653,7 +657,7 @@ func CreatePassDevice(ctx context.Context, db TxDB, params DeviceParams, now tim
 		if windowEnded(p.Kind, p.ValidUntil, now) {
 			return ErrAccessEnded
 		}
-		n, err := q.CountLiveScannerDevicesOfPass(ctx, p.ID)
+		n, err := q.CountLiveScannerDevicesOfPass(ctx, p.ID, now)
 		if err != nil {
 			return fmt.Errorf("scannerapp: count devices: %w", err)
 		}

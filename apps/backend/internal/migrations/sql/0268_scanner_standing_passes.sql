@@ -11,11 +11,17 @@
 --   scanner_pairing_codes.replace_device   the first device paired with the
 --                           code takes the place of the pass's older devices;
 --                           the pairing clears the flag.
+--   scanner_devices.replaced_at    when another phone took the place of the
+--                           device: from then on it is in the state of a
+--                           device of a closed pass (it may only send what it
+--                           checked before, for 24 hours).
 --   scanner_pass_scope      THE dates a pass may check, one row per pass and
 --                           date: the rows of scanner_pass_sessions for a
 --                           standard or demo pass, and for a standing pass
 --                           the live dates of its organization (no draft, no
---                           partner date), every category. Every query that
+--                           partner date; a date of an event taken back to
+--                           draft only while it has an active ticket), every
+--                           category. Every query that
 --                           asks "may this pass check this date" reads this
 --                           view. standing tells the two apart: the readers
 --                           keep a standing pass to the dates an organizer
@@ -48,6 +54,34 @@ ALTER TABLE scanner_passes
 ALTER TABLE scanner_pairing_codes
     ADD COLUMN replace_device boolean NOT NULL DEFAULT false;
 
+ALTER TABLE scanner_devices
+    ADD COLUMN replaced_at timestamptz,
+    ADD CONSTRAINT scanner_devices_replaced_check CHECK (replaced_at IS NULL OR pass_id IS NOT NULL);
+
+-- The socket of a replaced phone closes at once.
+DROP TRIGGER scanner_app_notify_device_upd ON scanner_devices;
+CREATE TRIGGER scanner_app_notify_device_upd
+    AFTER UPDATE ON scanner_devices
+    FOR EACH ROW
+    WHEN (OLD.revoked_at IS DISTINCT FROM NEW.revoked_at
+       OR OLD.replaced_at IS DISTINCT FROM NEW.replaced_at
+       OR OLD.pass_id    IS DISTINCT FROM NEW.pass_id
+       OR OLD.user_id    IS DISTINCT FROM NEW.user_id
+       OR OLD.org_id     IS DISTINCT FROM NEW.org_id)
+    EXECUTE FUNCTION scanner_app_notify_device();
+
+-- A plpgsql function, not a subquery or an SQL function (the planner opens the
+-- tables of both): a reader of the view then touches tickets only for a date of
+-- a draft event, and never waits for a lock on them otherwise.
+-- +goose StatementBegin
+CREATE FUNCTION scanner_session_has_active_ticket(p_session uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    RETURN EXISTS (SELECT 1 FROM tickets t WHERE t.session_id = p_session AND t.status = 'active');
+END;
+$$;
+-- +goose StatementEnd
+
 CREATE VIEW scanner_pass_scope AS
 SELECT ps.pass_id, ps.session_id, ps.all_tiers, ps.sector_plan_version_id, ps.sector_keys, false AS standing
 FROM   scanner_pass_sessions ps
@@ -58,7 +92,8 @@ JOIN   events e   ON e.org_id = p.org_id AND e.deleted_at IS NULL
 JOIN   sessions s ON s.event_id = e.id AND s.deleted_at IS NULL
                  AND s.status IN ('scheduled', 'completed', 'cancelled')
                  AND s.sales_mode <> 'external'
-WHERE  p.kind = 'standing';
+WHERE  p.kind = 'standing'
+  AND  (e.status <> 'draft' OR scanner_session_has_active_ticket(s.id));
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION scanner_pass_ticket_allowed(p_pass uuid, p_session uuid, p_tier uuid, p_seat text, p_ticket uuid)
@@ -139,8 +174,28 @@ $$;
 -- +goose StatementEnd
 
 DROP VIEW scanner_pass_scope;
+DROP FUNCTION scanner_session_has_active_ticket(uuid);
 
 ALTER TABLE scanner_pairing_codes DROP COLUMN replace_device;
+
+DROP TRIGGER scanner_app_notify_device_upd ON scanner_devices;
+CREATE TRIGGER scanner_app_notify_device_upd
+    AFTER UPDATE ON scanner_devices
+    FOR EACH ROW
+    WHEN (OLD.revoked_at IS DISTINCT FROM NEW.revoked_at
+       OR OLD.pass_id    IS DISTINCT FROM NEW.pass_id
+       OR OLD.user_id    IS DISTINCT FROM NEW.user_id
+       OR OLD.org_id     IS DISTINCT FROM NEW.org_id)
+    EXECUTE FUNCTION scanner_app_notify_device();
+
+-- The older code would take a replaced phone for a working one.
+UPDATE scanner_devices
+SET    revoked_at = now(), revoke_reason = 'device_replaced'
+WHERE  replaced_at IS NOT NULL AND revoked_at IS NULL;
+
+ALTER TABLE scanner_devices
+    DROP CONSTRAINT scanner_devices_replaced_check,
+    DROP COLUMN replaced_at;
 
 -- The older code knows no standing pass: each one becomes a turned-off
 -- standard pass without dates, so its history stays and nothing is widened.

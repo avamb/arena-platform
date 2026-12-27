@@ -155,6 +155,9 @@ type HandlerOptions struct {
 	APIPublicURL string
 	// Recipients tells an organizer from a platform user. Optional.
 	Recipients RecipientLookup
+	// PassCodes tells whether the code of a scanner.pass_email letter still
+	// opens its pass. Optional: without it the letter goes unchecked.
+	PassCodes PassCodeChecker
 	// Now is the clock of the letters. Defaults to time.Now; tests set it.
 	Now func() time.Time
 }
@@ -172,6 +175,7 @@ type Handler struct {
 	eventCenter  string // pre-trimmed; empty = console links only
 	apiPublicURL string // pre-trimmed; empty = no scanner pass letters
 	recipients   RecipientLookup
+	passCodes    PassCodeChecker
 	now          func() time.Time
 }
 
@@ -199,6 +203,7 @@ func NewHandler(opts HandlerOptions) *Handler {
 		eventCenter:  strings.TrimRight(strings.TrimSpace(opts.EventCenterURL), "/"),
 		apiPublicURL: strings.TrimRight(strings.TrimSpace(opts.APIPublicURL), "/"),
 		recipients:   opts.Recipients,
+		passCodes:    opts.PassCodes,
 		now:          now,
 	}
 }

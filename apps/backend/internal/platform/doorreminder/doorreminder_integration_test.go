@@ -233,7 +233,7 @@ func TestReminder_DayOnceForOwnersAndManagersOnly(t *testing.T) {
 		t.Fatalf("second run told %d people", n)
 	}
 	text := f.want(ownerChat, 1, "owner")[0]
-	if !strings.Contains(text, "До входа меньше суток") || strings.Count(text, "<b>Show</b>") != 2 || strings.Count(text, "Olga") != 1 {
+	if !strings.Contains(text, "Скоро вход на мероприятие") || strings.Count(text, "<b>Show</b>") != 2 || strings.Count(text, "Olga") != 1 {
 		t.Fatalf("two dates in one message, the permanent controller once:\n%s", text)
 	}
 	if got := f.want(managerChat, 1, "manager")[0]; !strings.Contains(got, "Controladores permanentes") {
@@ -303,6 +303,53 @@ func TestReminder_SoonOnlyWithoutPhones(t *testing.T) {
 	f.run(false)
 	f.want(ownChat, 1, "the own phone was removed")
 	f.want(noneChat, 1, "told once")
+}
+
+// f.now is noon UTC, so 23 hours later is 12:00 in Madrid (or 13:00) of the
+// next day.
+func TestReminder_DayTakesTheWholeCalendarDay(t *testing.T) {
+	f := newFix(t)
+	o, other := f.org("Org"), f.org("Other")
+	user, chat := f.member(o, "org_admin", "en")
+	_, otherChat := f.member(other, "org_admin", "en")
+	f.date(o, 23*time.Hour, true)
+	f.date(o, 31*time.Hour, true)  // the evening show of the same day
+	f.date(o, 37*time.Hour, true)  // after midnight in Madrid: the next day
+	f.date(o, 30*time.Hour, false) // no tickets
+	cancelled := f.date(o, 32*time.Hour, true)
+	f.exec(`UPDATE sessions SET status = 'cancelled' WHERE id = $1`, cancelled)
+	f.date(other, 31*time.Hour, true) // nothing of its own is due
+	f.run(false)
+	if got := f.want(chat, 1, "the day")[0]; strings.Count(got, "<b>Show</b>") != 2 {
+		t.Fatalf("both shows of the day, nothing else:\n%s", got)
+	}
+	f.want(otherChat, 0, "another organization")
+	if n := f.claims(user); n != 2 {
+		t.Fatalf("%d claims, want 2", n)
+	}
+	// The evening show enters its own window later: it was told already.
+	f.now = f.now.Add(8 * time.Hour)
+	f.run(false)
+	f.want(chat, 1, "the evening show")
+	// A show added to the day afterwards waits for its own window.
+	f.date(o, 25*time.Hour, true) // next day, 21:00 UTC
+	f.run(false)
+	f.want(chat, 1, "not due yet")
+}
+
+func TestReminder_SoonStaysPerDate(t *testing.T) {
+	f := newFix(t)
+	o := f.org("Org")
+	_, chat := f.member(o, "org_admin", "en")
+	f.date(o, 2*time.Hour, true)
+	f.date(o, 6*time.Hour, true)
+	f.run(false)
+	if got := f.want(chat, 1, "soon")[0]; strings.Count(got, "<b>Show</b>") != 1 {
+		t.Fatalf("only the date that is near:\n%s", got)
+	}
+	f.now = f.now.Add(4 * time.Hour)
+	f.run(false)
+	f.want(chat, 2, "the second date")
 }
 
 func TestReminder_MovedDateRemindsAgain(t *testing.T) {

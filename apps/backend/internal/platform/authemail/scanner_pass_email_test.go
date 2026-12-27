@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	emailadapter "github.com/abhteam/arena_new/apps/backend/internal/adapters/email"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/scannerapp"
@@ -56,6 +59,15 @@ func TestRenderScannerPassEmail_EveryLocale(t *testing.T) {
 		p := scannerPayload(locale)
 		p.Standing, p.Dates, p.MoreDates, p.ValidUntil, p.ControllerName = true, nil, 0, nil, ""
 		_, _, text = renderScannerPassEmail(p, link)
+		if strings.Contains(text, scannerPassTexts[locale].linkUntil[:12]) {
+			t.Errorf("%s: the end of a link that has none:\n%s", locale, text)
+		}
+		linkEnd := time.Date(2026, 12, 30, 19, 0, 0, 0, time.UTC)
+		p.LinkUntil = &linkEnd
+		_, _, text = renderScannerPassEmail(p, link)
+		if !strings.Contains(text, scannerPassTexts[locale].linkUntil[:12]) || !strings.Contains(text, "30") || !strings.Contains(text, "20:00 (Europe/Madrid)") {
+			t.Errorf("%s: until when the link works:\n%s", locale, text)
+		}
 		if !strings.Contains(text, scannerPassTexts[locale].standing) || !strings.Contains(text, scannerPassTexts[locale].validOn) || strings.Contains(text, "%!") {
 			t.Errorf("%s: standing letter:\n%s", locale, text)
 		}
@@ -98,5 +110,41 @@ func TestHandleScannerPassEmail(t *testing.T) {
 	}
 	if err := NewHandler(opts).HandleScannerPassEmail(context.Background(), []byte(`{"email":"a@b.test"}`)); err == nil {
 		t.Error("a payload without a code was accepted")
+	}
+}
+
+type passCodeStub struct {
+	live bool
+	err  error
+}
+
+func (s passCodeStub) PassCodeLive(context.Context, uuid.UUID, string, time.Time) (bool, error) {
+	return s.live, s.err
+}
+
+// The pass may be turned off, or its link replaced, while the letter waits.
+func TestHandleScannerPassEmail_ChecksTheCodeAgain(t *testing.T) {
+	t.Parallel()
+	p := scannerPayload("en")
+	p.PassID = uuid.NewString()
+	payload, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		stub    passCodeStub
+		letters int
+		wantErr bool
+	}{
+		{"live", passCodeStub{live: true}, 1, false},
+		{"dead", passCodeStub{}, 0, false},
+		{"unknown: the job tries again", passCodeStub{err: errors.New("db")}, 0, true},
+	} {
+		sender := &scannerPassSender{}
+		h := NewHandler(HandlerOptions{Sender: sender, APIPublicURL: "https://api.example.test", PassCodes: c.stub})
+		if err := h.HandleScannerPassEmail(context.Background(), payload); (err != nil) != c.wantErr || len(sender.msgs) != c.letters {
+			t.Errorf("%s: %d letters, %v", c.name, len(sender.msgs), err)
+		}
 	}
 }

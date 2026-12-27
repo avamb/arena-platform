@@ -118,7 +118,7 @@ func (h *Handler) canManage(r *http.Request) bool {
 type PairingLink struct {
 	Code string `json:"code"`
 	Link string `json:"link"`
-	// ExpiresAt is set for an organizer code only.
+	// ExpiresAt is when the code stops working; absent for a demo pass.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// QRPNG is the base64 PNG of the link; null when it could not be drawn.
 	QRPNG *string `json:"qr_png"`

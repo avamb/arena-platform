@@ -15,6 +15,10 @@
 //   - only scheduled dates arena sells, with at least one valid ticket;
 //   - one message per person, organization, kind and run, whatever the number
 //     of dates;
+//   - a date that enters the day window takes along the other dates of the
+//     organization on the same calendar day (each on the clock of its venue)
+//     whose entrance is still ahead, so two shows of a day make one message;
+//     "soon" is for each date apart;
 //   - each (date, start time, kind, person) at most once: the scanner_reminders
 //     rows are inserted BEFORE the message is sent. A send that failed for a
 //     passing reason takes them back, so the next run tries again; a refused
@@ -56,7 +60,10 @@ const (
 )
 
 const (
-	dayFrom, dayUntil   = 24 * time.Hour, 20 * time.Hour
+	dayFrom, dayUntil = 24 * time.Hour, 20 * time.Hour
+	// sameDay is how far ahead the last date of a day may be when the first
+	// one enters the window (a day of 25 hours included).
+	sameDay             = dayFrom + 25*time.Hour
 	soonFrom, soonUntil = 3 * time.Hour, 30 * time.Minute
 
 	// runLimit bounds one run; whoever is left is reached by the next one.
@@ -139,7 +146,7 @@ func (j *Job) Handler() func(ctx context.Context, payload []byte) error {
 	}
 }
 
-// date is one date whose reminder is due.
+// date is one date the reminder is about, or may take along.
 type date struct {
 	SessionID uuid.UUID
 	EventID   uuid.UUID
@@ -152,9 +159,36 @@ type batch struct {
 	OrgName string
 	Kind    string
 	Dates   []date
+	due     bool // one of the dates is in the window of Kind
 }
 
-// batches lists the due dates by organization and kind.
+// localDay is the calendar day of the date on the clock of its venue.
+func localDay(start time.Time, tz *string) string {
+	l, _ := inZone(start, tz)
+	// allow:timeformat: a comparison key, not a wire timestamp
+	return l.Format("2006-01-02")
+}
+
+// pickDay keeps the dates of a day message: the ones in the day window and the
+// ones ahead on the same day; none without a date in the window.
+func pickDay(now time.Time, dates []scannerapp.OverviewSession) []scannerapp.OverviewSession {
+	days := map[string]bool{}
+	for _, d := range dates {
+		if Due(now, opensAt(d)) == KindDay {
+			days[localDay(d.StartAt, d.Timezone)] = true
+		}
+	}
+	var out []scannerapp.OverviewSession
+	for _, d := range dates {
+		if days[localDay(d.StartAt, d.Timezone)] && opensAt(d).After(now) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// batches lists, for each organization, the dates due for "soon" and, when one
+// is due for "day", every date near enough to go with it (collect chooses).
 func (j *Job) batches(ctx context.Context, now time.Time) ([]*batch, error) {
 	rows, err := j.pool.Query(ctx, `
 		SELECT e.org_id, o.name, s.id, s.event_id, s.start_at, COALESCE(s.doors_open_at, s.start_at)
@@ -168,12 +202,12 @@ func (j *Job) batches(ctx context.Context, now time.Time) ([]*batch, error) {
 		  AND  COALESCE(s.doors_open_at, s.start_at) > $1
 		  AND  COALESCE(s.doors_open_at, s.start_at) <= $2
 		  AND  EXISTS (SELECT 1 FROM tickets t WHERE t.session_id = s.id AND t.status = 'active')
-		ORDER  BY e.org_id, s.start_at, s.id`, now, now.Add(dayFrom))
+		ORDER  BY e.org_id, s.start_at, s.id`, now, now.Add(sameDay))
 	if err != nil {
 		return nil, fmt.Errorf("doorreminder: read dates: %w", err)
 	}
 	defer rows.Close()
-	var out []*batch
+	var all []*batch
 	at := map[string]*batch{}
 	for rows.Next() {
 		var (
@@ -185,21 +219,30 @@ func (j *Job) batches(ctx context.Context, now time.Time) ([]*batch, error) {
 		if err := rows.Scan(&org, &name, &d.SessionID, &d.EventID, &d.StartAt, &opens); err != nil {
 			return nil, fmt.Errorf("doorreminder: read dates: %w", err)
 		}
-		kind := Due(now, opens)
-		if kind == "" {
-			continue
+		due := Due(now, opens)
+		for _, kind := range []string{KindDay, KindSoon} {
+			if kind == KindSoon && due != KindSoon {
+				continue
+			}
+			key := org.String() + kind
+			b := at[key]
+			if b == nil {
+				b = &batch{OrgID: org, OrgName: name, Kind: kind}
+				at[key] = b
+				all = append(all, b)
+			}
+			b.Dates = append(b.Dates, d)
+			b.due = b.due || due == kind
 		}
-		key := org.String() + kind
-		b := at[key]
-		if b == nil {
-			b = &batch{OrgID: org, OrgName: name, Kind: kind}
-			at[key] = b
-			out = append(out, b)
-		}
-		b.Dates = append(b.Dates, d)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("doorreminder: read dates: %w", err)
+	}
+	var out []*batch
+	for _, b := range all {
+		if b.due {
+			out = append(out, b)
+		}
 	}
 	return out, nil
 }
@@ -381,13 +424,16 @@ func (j *Job) collect(ctx context.Context, now time.Time, b *batch, dates []date
 			add(one)
 		}
 		s, ok := at[d.SessionID]
-		if !ok || !s.StartAt.Equal(d.StartAt) || s.TicketsTotal == 0 || Due(now, opensAt(s)) != b.Kind {
+		if !ok || !s.StartAt.Equal(d.StartAt) || s.TicketsTotal == 0 {
 			continue
 		}
-		if b.Kind == KindSoon && s.PhonesConnected > 0 {
+		if b.Kind == KindSoon && (Due(now, opensAt(s)) != KindSoon || s.PhonesConnected > 0) {
 			continue
 		}
 		msg.Dates = append(msg.Dates, s)
+	}
+	if b.Kind == KindDay {
+		msg.Dates = pickDay(now, msg.Dates)
 	}
 	for _, c := range ov.Standing {
 		for _, s := range msg.Dates {

@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/scannerapp"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/sessionchange"
 )
@@ -145,13 +146,15 @@ func TestStandingPass_Scope_LiveDB(t *testing.T) {
 		if r := scan(b.session, foreign); r.Reason != scannerapp.ScanReasonNotFound || r.Ticket != nil {
 			t.Errorf("ticket of another organization: %+v", r)
 		}
-		// A category that a restricted gate refuses is sent to the open one.
+		// A category that a restricted gate refuses is sent to the open one,
+		// never to a permanent controller by name.
 		other := a.addTier(t, a.session, "Balcony")
 		_, gate := a.passDev(t, "Balcony gate", a.session, []uuid.UUID{other}, now)
+		a.passDev(t, "Open gate", a.session, nil, now)
 		_, code2 := a.ticket(t, a.session, &a.tier, "")
 		res, err := scannerapp.RecordScans(ctx, pool, gate, []scannerapp.ScanInput{{ScanID: uuid.New(), Kind: scannerapp.ScanEntry,
 			SessionIDs: []uuid.UUID{a.session}, Code: code2, ScannedAt: testNow(), ClockSynced: true}}, scannerapp.ScanSinks{}, nil)
-		if err != nil || res[0].Reason != scannerapp.ScanReasonWrongGate || !slices.Contains(res[0].AllowedGates, "Olga") {
+		if err != nil || res[0].Reason != scannerapp.ScanReasonWrongGate || !slices.Equal(res[0].AllowedGates, []string{"Open gate"}) {
 			t.Errorf("wrong gate: %+v, %v", res, err)
 		}
 	})
@@ -343,15 +346,292 @@ func TestReplacingPassCode_LiveDB(t *testing.T) {
 	if got := results[win].ReplacedDevices; len(got) != 1 || got[0] != first.Device.ID {
 		t.Fatalf("replaced = %v, want %v", got, first.Device.ID)
 	}
-	if _, err := scannerapp.Authenticate(ctx, pool, first.AccessToken, now); !errors.Is(err, scannerapp.ErrRevoked) {
-		t.Errorf("the replaced phone: %v", err)
-	}
 	if _, err := scannerapp.Authenticate(ctx, pool, results[win].AccessToken, now); err != nil {
 		t.Errorf("the new phone: %v", err)
 	}
+	if p, err := scannerapp.GetPass(ctx, pool, a.org, passID, now); err != nil || p.Accepted != 1 || len(p.Devices) != 1 || p.Devices[0].ID != results[win].Device.ID {
+		t.Errorf("the replaced phone still takes a place: %+v, %v", p, err)
+	}
+
+	// The replaced phone may only send what it kept, for 24 hours from the
+	// replacement, also after a refresh; the pass itself is open.
+	uploadOnly(t, pool, first.AccessToken, now, now)
+	end := now.Add(scannerapp.PassUploadGrace)
+	late := end.Add(-10 * time.Minute)
+	again, err := scannerapp.Refresh(ctx, pool, first.RefreshToken, late)
+	if err != nil || !again.AccessExpiresAt.Equal(end) {
+		t.Fatalf("Refresh of the replaced phone = %+v, %v, want access until %v", again, err, end)
+	}
+	uploadOnly(t, pool, again.AccessToken, late, now)
+	var re *scannerapp.RevokedError
+	if _, err := scannerapp.Refresh(ctx, pool, again.RefreshToken, end); !errors.As(err, &re) || re.Reason != scannerapp.ReasonDeviceReplaced || !re.JustRevoked {
+		t.Fatalf("Refresh after the term = %v", err)
+	}
+	if _, err := scannerapp.Authenticate(ctx, pool, again.AccessToken, end); !errors.Is(err, scannerapp.ErrRevoked) {
+		t.Fatalf("after the term: %v", err)
+	}
+	if d, err := scannerapp.Authenticate(ctx, pool, results[win].AccessToken, now); err != nil || d.State != scannerapp.StateActive {
+		t.Errorf("the new phone: %+v, %v", d, err)
+	}
+}
+
+// uploadOnly fails unless the token is of a device closed at closedAt inside
+// its upload term.
+func uploadOnly(t *testing.T, pool *pgxpool.Pool, token string, at, closedAt time.Time) {
+	t.Helper()
+	d, err := scannerapp.Authenticate(context.Background(), pool, token, at)
+	if err != nil || d.State != scannerapp.StateUploadOnly || d.PassClosedAt == nil || !d.PassClosedAt.Equal(closedAt) ||
+		!d.PassUploadUntil.Equal(closedAt.Add(scannerapp.PassUploadGrace)) {
+		t.Fatalf("device = %+v, %v, want upload only since %v", d, err, closedAt)
+	}
+}
+
+func TestReplacingPassCode_OfATurnedOffPass_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newOrg(t, pool)
+	for _, c := range []struct {
+		name  string
+		after time.Duration
+	}{{"inside the upload term", time.Hour}, {"past it", 25 * time.Hour}} {
+		t.Run(c.name, func(t *testing.T) {
+			pass, old := standingPass(t, pool, f.org, nil, now)
+			if _, err := scannerapp.DisablePass(ctx, pool, f.org, pass, nil, now); err != nil {
+				t.Fatal(err)
+			}
+			at := now.Add(c.after)
+			code, err := scannerapp.IssueReplacingPassCode(ctx, pool, f.org, pass, nil, at)
+			if err != nil || !code.PassReenabled {
+				t.Fatalf("IssueReplacingPassCode = %+v, %v", code, err)
+			}
+			// The pass is open again, the old phone is not: before the new one connects.
+			if c.after < scannerapp.PassUploadGrace {
+				if len(code.ReplacedDevices) != 1 || len(code.RevokedDevices) != 0 {
+					t.Fatalf("code = %+v", code)
+				}
+				renewed, err := scannerapp.Refresh(ctx, pool, old.RefreshToken, at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				uploadOnly(t, pool, renewed.AccessToken, at, now)
+			} else {
+				if len(code.ReplacedDevices) != 0 || len(code.RevokedDevices) != 1 {
+					t.Fatalf("code = %+v", code)
+				}
+				if _, err := scannerapp.Refresh(ctx, pool, old.RefreshToken, at); !errors.Is(err, scannerapp.ErrRevoked) {
+					t.Fatalf("the old phone: %v", err)
+				}
+			}
+			r, err := scannerapp.Pair(ctx, pool, pairParams(code.Code), at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d, err := scannerapp.Authenticate(ctx, pool, r.AccessToken, at); err != nil || d.State != scannerapp.StateActive {
+				t.Fatalf("the new phone = %+v, %v", d, err)
+			}
+		})
+	}
+}
+
+func TestDeviceRemovedByHand_StopsAtOnce_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newOrg(t, pool)
+	pass, old := standingPass(t, pool, f.org, nil, now)
+	code, err := scannerapp.IssueReplacingPassCode(ctx, pool, f.org, pass, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := scannerapp.Pair(ctx, pool, pairParams(code.Code), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []scannerapp.PairResult{old, fresh} { // a replaced phone and a working one
+		if ok, err := scannerapp.RevokeDeviceOf(ctx, pool, f.org, r.Device.ID, nil, nil, now); err != nil || !ok {
+			t.Fatalf("RevokeDeviceOf = %v, %v", ok, err)
+		}
+		if _, err := scannerapp.Authenticate(ctx, pool, r.AccessToken, now); !errors.Is(err, scannerapp.ErrRevoked) {
+			t.Fatalf("after the removal: %v", err)
+		}
+	}
+}
+
+func TestStandingPassCode_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newOrg(t, pool)
+	week := now.Add(scannerapp.StandingCodeTTL)
+	pass, err := scannerapp.CreatePass(ctx, pool, scannerapp.CreatePassParams{OrgID: f.org, ControllerName: "Olga", Kind: scannerapp.PassKindStanding, MaxDevices: 2}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := func(id uuid.UUID) scannerapp.IssuedCode {
+		t.Helper()
+		c, err := scannerapp.IssuePassCode(ctx, pool, f.org, id, nil, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	c := issue(pass)
+	if c.WorksUntil == nil || !c.WorksUntil.Equal(week) {
+		t.Fatalf("works until %v, want %v", c.WorksUntil, week)
+	}
+	if _, err := scannerapp.Pair(ctx, pool, pairParams(c.Code), week); !errors.Is(err, scannerapp.ErrCodeNotFound) {
+		t.Fatalf("after 7 days: %v", err)
+	}
+	live := func(want bool) {
+		t.Helper()
+		if ok, err := scannerapp.PassCodeLive(ctx, pool, pass, c.Code, now); err != nil || ok != want {
+			t.Fatalf("PassCodeLive = %v, %v, want %v", ok, err, want)
+		}
+	}
+	live(true)
+	for i := range 2 {
+		if _, err := scannerapp.Pair(ctx, pool, pairParams(c.Code), week.Add(-time.Second)); err != nil {
+			t.Fatalf("phone %d: %v", i+1, err)
+		}
+		live(i == 0) // the second phone fills the pass and takes the code away
+	}
+	if _, err := scannerapp.Pair(ctx, pool, pairParams(c.Code), now); !errors.Is(err, scannerapp.ErrCodeNotFound) {
+		t.Fatalf("a used up link: %v", err)
+	}
+
+	// A pass that ends sooner than its code; a standard one keeps its code.
+	soon := now.Add(48 * time.Hour)
+	short, err := scannerapp.CreatePass(ctx, pool, scannerapp.CreatePassParams{OrgID: f.org, ControllerName: "Ira", Kind: scannerapp.PassKindStanding, MaxDevices: 1, ValidUntil: &soon}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := issue(short); c.WorksUntil == nil || !c.WorksUntil.Equal(soon) {
+		t.Fatalf("works until %v, want the end of the pass %v", c.WorksUntil, soon)
+	}
+	std, code := standardPass(t, pool, f, "Gate", now, now.Add(30*24*time.Hour), 1, now)
+	if _, err := scannerapp.Pair(ctx, pool, pairParams(code), now.Add(20*24*time.Hour)); err != nil {
+		t.Fatalf("a standard link after 20 days: %v", err)
+	}
+	if ok, err := scannerapp.PassCodeLive(ctx, pool, std, code, now); err != nil || !ok {
+		t.Fatalf("a standard link stays: %v, %v", ok, err)
+	}
+	if ok, err := scannerapp.PassCodeLive(ctx, pool, pass, code, now); err != nil || ok {
+		t.Fatalf("the code of another pass: %v, %v", ok, err)
+	}
+	if _, err := scannerapp.DisablePass(ctx, pool, f.org, std, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := scannerapp.PassCodeLive(ctx, pool, std, code, now); err != nil || ok {
+		t.Fatalf("a turned off pass: %v, %v", ok, err)
+	}
+}
+
+func TestPair_ExpiredDeviceTakesNoPlace_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newOrg(t, pool)
+	pass, code := standardPass(t, pool, f, "Gate", now, now.Add(90*24*time.Hour), 1, now)
+	old, err := scannerapp.Pair(ctx, pool, pairParams(code), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := func(at time.Time, want int) {
+		t.Helper()
+		p, err := scannerapp.GetPass(ctx, pool, f.org, pass, at)
+		if err != nil || p.Accepted != want || len(p.Devices) != want {
+			t.Fatalf("pass = %+v, %v, want %d accepted", p, err, want)
+		}
+	}
+	at := old.RefreshExpiresAt
+	accepted(at.Add(-time.Second), 1)
+	if _, err := scannerapp.Pair(ctx, pool, pairParams(code), at.Add(-time.Second)); !errors.Is(err, scannerapp.ErrPassFull) {
+		t.Fatalf("a phone that still works takes the place: %v", err)
+	}
+	accepted(at, 0)
+	r, err := scannerapp.Pair(ctx, pool, pairParams(code), at)
+	if err != nil {
+		t.Fatalf("Pair: %v", err)
+	}
+	if len(r.ExpiredDevices) != 1 || r.ExpiredDevices[0] != old.Device.ID || len(r.ReplacedDevices) != 0 {
+		t.Fatalf("result = %+v", r)
+	}
 	var reason string
-	if err := pool.QueryRow(ctx, `SELECT revoke_reason FROM scanner_devices WHERE id = $1`, first.Device.ID).Scan(&reason); err != nil || reason != scannerapp.ReasonDeviceReplaced {
-		t.Errorf("revoke reason = %q, %v", reason, err)
+	if err := pool.QueryRow(ctx, `SELECT revoke_reason FROM scanner_devices WHERE id = $1 AND revoked_at IS NOT NULL`, old.Device.ID).Scan(&reason); err != nil || reason != scannerapp.ReasonRefreshExpired {
+		t.Fatalf("reason = %q, %v", reason, err)
+	}
+	accepted(at, 1)
+}
+
+// A live event taken off sale goes back to draft; the door goes on.
+func TestStandingPass_DraftEvent_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	now := testNow()
+	f := newCopyFix(t, pool)
+	_, r := standingPass(t, pool, f.org, nil, now)
+	_, code := standardPass(t, pool, f.orgFix, "Gate", now.Add(-time.Hour), now.Add(time.Hour), 1, now)
+	gate, err := scannerapp.Pair(context.Background(), pool, pairParams(code), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, pool, `UPDATE events SET status = 'draft' WHERE id = $1`, f.event)
+	if list, socket := seenIDs(t, pool, r.Device, now); len(list) != 0 || len(socket) != 0 {
+		t.Fatalf("a draft without tickets: %v / %v", list, socket)
+	}
+	if list, _ := seenIDs(t, pool, gate.Device, now); len(list) != 1 {
+		t.Fatalf("the organizer named this date in the pass: %v", list)
+	}
+	ticket, _ := f.ticket(t, f.session, nil, "")
+	if list, socket := seenIDs(t, pool, r.Device, now); len(list) != 1 || list[0] != f.session || len(socket) != 1 {
+		t.Fatalf("a draft with a sold ticket: %v / %v", list, socket)
+	}
+	mustExec(t, pool, `UPDATE tickets SET status = 'cancelled' WHERE id = $1`, ticket)
+	if list, _ := seenIDs(t, pool, r.Device, now); len(list) != 0 {
+		t.Fatalf("a draft whose ticket was cancelled: %v", list)
+	}
+}
+
+func TestControllerName_NoWebAddress_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newOrg(t, pool)
+	id, _ := standingPass(t, pool, f.org, nil, now)
+	for _, name := range []string{"Anna https://example.test", "WWW.example.test"} {
+		if _, err := scannerapp.CreatePass(ctx, pool, scannerapp.CreatePassParams{OrgID: f.org, ControllerName: name, Kind: scannerapp.PassKindStanding, MaxDevices: 1}, now); !errors.Is(err, scannerapp.ErrInvalidName) {
+			t.Errorf("create %q: %v", name, err)
+		}
+		if _, err := scannerapp.UpdatePass(ctx, pool, scannerapp.UpdatePassParams{OrgID: f.org, PassID: id, ControllerName: &name, Now: now}); !errors.Is(err, scannerapp.ErrInvalidName) {
+			t.Errorf("rename to %q: %v", name, err)
+		}
+	}
+}
+
+func TestAllowedGates_NameNoPerson_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newCopyFix(t, pool)
+	ticket, _ := f.ticket(t, f.session, &f.tier, "")
+	pass := func(label, controller string) {
+		t.Helper()
+		from, until := now.Add(-time.Hour), now.Add(time.Hour)
+		if _, err := scannerapp.CreatePass(ctx, pool, scannerapp.CreatePassParams{OrgID: f.org, Label: label, ControllerName: controller, MaxDevices: 1,
+			ValidFrom: &from, ValidUntil: &until, Sessions: []scannerapp.CreatePassSession{{SessionID: f.session}}}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass("East", "")
+	pass("", "Anna")
+	pass("West", "Boris")
+	standingPass(t, pool, f.org, nil, now)
+	if _, err := scannerapp.CreatePass(ctx, pool, scannerapp.CreatePassParams{OrgID: f.org, Label: "Olga S.", Kind: scannerapp.PassKindStanding, MaxDevices: 1}, now); err != nil {
+		t.Fatal(err)
+	}
+	gates, err := gen.New(pool).ScannerAllowedGates(ctx, f.org, f.session, &f.tier, uuid.New(), now, ticket)
+	if err != nil || !slices.Equal(gates, []string{"East"}) {
+		t.Fatalf("gates = %v, %v", gates, err)
 	}
 }
 

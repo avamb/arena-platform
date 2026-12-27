@@ -390,6 +390,79 @@ func TestControllers_NewLinkKeepsOrReplacesThePhone(t *testing.T) {
 	}
 }
 
+// A new link turns a controller on, so nothing but the button that says so may
+// make one for a controller that is off.
+func TestControllers_SendOfATurnedOffControllerDoesNotTurnItOn(t *testing.T) {
+	r := newCtlRun(t, 1)
+	off := time.Now().Add(-time.Hour)
+	r.api.pass.RevokedAt = &off
+	pid := r.api.pass.Id.String()
+	for _, data := range []string{"sp:snd:" + pid, "sp:ln:" + pid, "sp:lk:" + pid, "sp:lr:" + pid} {
+		r.press(data)
+		if text, _ := r.screen(); len(r.api.writes()) != 0 || !r.has("sp:on:"+pid) || !strings.Contains(text, "Контролёр выключен") {
+			t.Fatalf("%s: %+v\n%s", data, r.api.writes(), text)
+		}
+	}
+	r.press("sp:v:" + pid)
+	if !r.has("sp:on:"+pid) || r.has("sp:ln:"+pid) || r.has("sp:snd:"+pid) {
+		t.Fatal("the card of a turned off controller")
+	}
+	r.api.pass.Accepted = 1
+	r.press("sp:on:" + pid)
+	if text, _ := r.screen(); len(r.api.writes()) != 0 || !r.has("sp:onr:"+pid) || !r.has("sp:onk:"+pid) || !strings.Contains(text, "Новая ссылка включит") {
+		t.Fatalf("the phone is asked about first:\n%s", text)
+	}
+	r.press("sp:onr:" + pid)
+	if w := r.api.writes(); len(w) != 1 || w[0].body["replace_device"] != true {
+		t.Fatalf("turn on with a new phone: %+v", w)
+	}
+}
+
+// The link held in the dialog may be used up or dead by now.
+func TestControllers_SendChecksTheHeldLink(t *testing.T) {
+	r := newCtlRun(t, 1)
+	r.api.pass.Kind = spKindStanding
+	pid := r.api.pass.Id.String()
+	r.press("sp:ln:" + pid)
+	r.press("sp:snd:" + pid)
+	text, _ := r.screen()
+	if len(r.api.writes()) != 1 || !r.has("sp:em:"+pid) || !strings.Contains(text, "7 дней") || !strings.Contains(text, "одного телефона") {
+		t.Fatalf("the held link and its term:\n%s", text)
+	}
+	r.api.pass.Accepted = 1 // the phone connected: the link is spent
+	r.press("sp:snd:" + pid)
+	if len(r.api.writes()) != 1 || r.has("sp:em:"+pid) || !r.has("sp:lr:"+pid) {
+		t.Fatal("a spent link is not sent")
+	}
+	if text, _ := r.screen(); !strings.Contains(text, "24 часа") {
+		t.Fatalf("what the old phone may do:\n%s", text)
+	}
+}
+
+func TestControllers_DateListsOnlyControllersOfThatDay(t *testing.T) {
+	r := newCtlRun(t, 1) // the date is 01.05.2099
+	before, after := time.Date(2099, 4, 30, 0, 0, 0, 0, time.UTC), time.Date(2099, 5, 2, 0, 0, 0, 0, time.UTC)
+	r.api.standing = []ScannerController{
+		{PassID: uuid.New(), Name: "Ended", Kind: "standing", ValidUntil: &before},
+		{PassID: uuid.New(), Name: "Works", Kind: "standing", ValidUntil: &after},
+		{PassID: uuid.New(), Name: "Always", Kind: "standing"},
+	}
+	r.press("sp:s:" + r.api.sessions[0].String())
+	text, _ := r.screen()
+	if strings.Contains(text, "Ended") || !strings.Contains(text, "Works") || !strings.Contains(text, "Always") {
+		t.Fatalf("date screen:\n%s", text)
+	}
+}
+
+func TestControllers_NameWithAWebAddress(t *testing.T) {
+	r := newCtlRun(t, 1)
+	r.press("sp:ns")
+	r.typed("Anna www.example.test")
+	if text, _ := r.screen(); !strings.Contains(text, "адрес сайта") {
+		t.Fatalf("name with an address:\n%s", text)
+	}
+}
+
 func TestControllers_TurnOffAsksOnce(t *testing.T) {
 	r := newCtlRun(t, 1)
 	pid := r.api.pass.Id.String()

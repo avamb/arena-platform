@@ -132,6 +132,10 @@ func (h *Handler) HandlePair(w http.ResponseWriter, r *http.Request) {
 		h.writeAudit(r, auditActorDevice, d.ID.String(), "v1.scanner_app.device_revoke", "scanner_device", old.String(),
 			map[string]any{"org_id": d.OrgID.String(), "reason": scannerapp.ReasonDeviceReplaced})
 	}
+	for _, old := range res.ExpiredDevices {
+		h.writeAudit(r, auditActorDevice, d.ID.String(), "v1.scanner_app.device_revoke", "scanner_device", old.String(),
+			map[string]any{"org_id": d.OrgID.String(), "reason": scannerapp.ReasonRefreshExpired})
+	}
 	httputil.WriteJSON(w, http.StatusCreated, PairResponse{
 		AccessToken: res.AccessToken, AccessExpiresAt: res.AccessExpiresAt.UTC(),
 		RefreshToken: res.RefreshToken, RefreshExpiresAt: res.RefreshExpiresAt.UTC(),

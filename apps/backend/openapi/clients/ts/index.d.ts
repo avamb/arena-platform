@@ -9286,8 +9286,10 @@ export interface paths {
          *     pass whose window is over is refused (`422
          *     scanner_pass.window_ended`): move `valid_until` first. The body is
          *     optional; `replace_device` makes a link for a new phone of the same
-         *     controller: the phones on the pass are revoked (`device_replaced`)
-         *     in the transaction that pairs the new one. Requires `scanner_pass.manage`. Audited as `v1.scanner_pass.link`.
+         *     controller: the phones on the pass keep working until the new one is
+         *     paired, and may then only send what they checked before, for 24 hours
+         *     (`device_replaced`). The phones of a pass that was turned off are
+         *     replaced at once. Requires `scanner_pass.manage`. Audited as `v1.scanner_pass.link`.
          */
         post: operations["createScannerPassLink"];
         delete?: never;
@@ -39495,7 +39497,7 @@ export interface components {
             refunded_at?: string;
             /** @description For `already_used`, the first pass; otherwise null. */
             first_entry: components["schemas"]["ScannerAppScanFirstEntry"] | null;
-            /** @description For `wrong_gate`, the names of the other passes that take the category; otherwise null. */
+            /** @description For `wrong_gate`, the names of the other passes that take the category (never the name of a controller, nor a `standing` pass); otherwise null. */
             allowed_gates: string[] | null;
             /**
              * Format: date-time
@@ -39570,7 +39572,8 @@ export interface components {
             refresh_token: string;
             /**
              * Format: date-time
-             * @description When the refresh token stops working (30 days, renewed on every refresh), in UTC.
+             * @description When the refresh token stops working, in UTC: 400 days for a phone of
+             *     a `standing` pass, 30 days for any other. Renewed on every refresh.
              */
             refresh_expires_at: string;
             /** @description The same body as `GET /v1/scanner-app/me` for the new device. */
@@ -39616,7 +39619,8 @@ export interface components {
             refresh_token: string;
             /**
              * Format: date-time
-             * @description When the new refresh token stops working, in UTC.
+             * @description When the new refresh token stops working, in UTC: 400 days for a phone
+             *     of a `standing` pass, 30 days for any other.
              */
             refresh_expires_at: string;
         };
@@ -39628,9 +39632,11 @@ export interface components {
             link: string;
             /**
              * Format: date-time
-             * @description When an organizer's code stops working (15 minutes), in UTC. Absent
-             *     for the code of a controller pass, which works until the pass
-             *     window ends.
+             * @description When the code stops working, in UTC: 15 minutes for an organizer's
+             *     own phone, the end of the window for a `standard` pass, 7 days (or
+             *     the end of the pass, when it comes first) for a `standing` one.
+             *     Absent for a demo pass. The code of a `standing` pass also stops
+             *     working once the pass has all its phones.
              */
             expires_at?: string;
             /** @description The QR picture of `link`, a base64 PNG of 320 pixels. Null when it could not be drawn. */
@@ -39831,7 +39837,10 @@ export interface components {
             valid_until: string | null;
             /** @description How many phones may use the pass at the same time (M). */
             max_devices: number;
-            /** @description How many live phones use the pass now (N). */
+            /**
+             * @description How many phones take a place of the pass now (N). A replaced phone
+             *     and a phone that was not used until its refresh token expired take none.
+             */
             accepted: number;
             /**
              * Format: date-time
@@ -39894,9 +39903,12 @@ export interface components {
         ScannerPassLinkRequest: {
             /**
              * @description True: the first phone paired with the new link takes the place of
-             *     the phones already on the pass, which are revoked at that moment.
-             *     Until then they keep working. After it the link is an ordinary
-             *     one. Default false.
+             *     the phones already on the pass. Until then they keep working; from
+             *     that moment they may only send what they checked before, for 24
+             *     hours, and are then revoked (`device_replaced`). When the pass is
+             *     turned off at the time of the request, its phones are replaced at
+             *     once and never work in full again. After the pairing the link is
+             *     an ordinary one. Default false.
              */
             replace_device?: boolean;
         };
@@ -81880,7 +81892,8 @@ export interface operations {
             };
             /**
              * @description `scanner_pass.invalid` (label, controller_name, kind, max_devices
-             *     or no dates),
+             *     or no dates), `scanner_pass.invalid_name` (a web address in
+             *     controller_name),
              *     `scanner_pass.invalid_window` (only one end, the end not after the
              *     start, or a window on a demo pass), `scanner_pass.invalid_session`
              *     (a date that is not a live date of this organization),
@@ -82135,7 +82148,8 @@ export interface operations {
                 };
             };
             /**
-             * @description `scanner_pass.invalid`, `scanner_pass.invalid_window`,
+             * @description `scanner_pass.invalid`, `scanner_pass.invalid_name` (a web address
+             *     in controller_name), `scanner_pass.invalid_window`,
              *     `scanner_pass.max_devices_below_accepted` (fewer places than the
              *     phones that already use the pass), `scanner_pass.invalid_session`
              *     or `scanner_pass.invalid_tier`.
@@ -82186,7 +82200,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The new code, its link and its QR picture (no `expires_at`). */
+            /** @description The new code, its link and its QR picture. */
             200: {
                 headers: {
                     [name: string]: unknown;

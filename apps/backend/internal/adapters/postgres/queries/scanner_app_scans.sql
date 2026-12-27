@@ -184,7 +184,8 @@ JOIN   scanner_pass_scope ps ON ps.pass_id = p.id AND ps.session_id = $2
 WHERE  p.org_id = $1
   AND  p.id <> $4
   AND  p.revoked_at IS NULL
-  AND  (p.kind = 'demo' OR (p.kind = 'standing' AND p.valid_until IS NULL) OR p.valid_until > $5)
+  AND  p.kind <> 'standing' AND p.controller_name IS NULL
+  AND  (p.kind = 'demo' OR p.valid_until > $5)
   AND  scanner_pass_ticket_allowed(p.id, ps.session_id, $3::uuid, (SELECT seat_key FROM tickets WHERE id = $6), $6)
 ORDER  BY p.label;
 

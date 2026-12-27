@@ -72,7 +72,9 @@ func ClosureOf(kind string, validUntil, revokedAt *time.Time, now time.Time) (Pa
 // the pass is open, StateUploadOnly from the close of the pass until its
 // upload term ends (the closure is returned), and ErrAccessEnded after it.
 // Authenticate, Refresh and every write that may reopen a pass decide by
-// it. An organizer device has no pass: it is StateActive here, and its
+// it. For a device another phone took the place of, revokedAt is that moment
+// when it came before the turn-off of the pass, so a replaced device follows
+// the same rule. An organizer device has no pass: it is StateActive here, and its
 // membership is checked apart.
 func DeviceStateOf(kind string, validUntil, revokedAt *time.Time, now time.Time) (DeviceState, *PassClosure, error) {
 	c, closed := ClosureOf(kind, validUntil, revokedAt, now)

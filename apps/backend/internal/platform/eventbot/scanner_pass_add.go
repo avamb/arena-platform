@@ -174,6 +174,10 @@ func parseScannerPassName(raw string) (string, string) {
 	if utf8.RuneCountInString(s) > spMaxNameRunes {
 		return "", "bot.scan.err_label_long"
 	}
+	// The name goes into a letter; the API refuses a web address in it.
+	if l := strings.ToLower(s); strings.Contains(l, "://") || strings.Contains(l, "www.") {
+		return "", "bot.scan.err_label_link"
+	}
 	return s, ""
 }
 
@@ -413,7 +417,19 @@ func (b *Bot) spCreate(ctx context.Context, chatID int64, editMsgID *int, id *Id
 func (b *Bot) spLinkText(loc string, st scannerPassDialog) string {
 	return b.texts.T(loc, "bot.scan.link_text", map[string]any{
 		"Name": Esc(st.Name), "URL": Esc(st.Link), "Code": Esc(st.Code), "Android": ScannerAndroidURL, "IOS": ScannerIOSURL,
-	})
+	}) + b.spLinkTerm(loc, st, "\n\n")
+}
+
+// spLinkTerm says how long the link of a permanent controller works; the link
+// of a one-off controller works as long as the controller does.
+func (b *Bot) spLinkTerm(loc string, st scannerPassDialog, sep string) string {
+	switch {
+	case !st.Standing:
+		return ""
+	case st.Phones > 1:
+		return sep + b.texts.T(loc, "bot.scan.link_term_many", nil)
+	}
+	return sep + b.texts.T(loc, "bot.scan.link_term", nil)
 }
 
 // spDeliver sends the QR picture and then the ready screen.
@@ -433,7 +449,7 @@ func (b *Bot) spShowReady(ctx context.Context, chatID int64, editMsgID *int, id 
 		st.MsgID = *editMsgID
 	}
 	b.saveScannerPassState(ctx, id.Link.TelegramUserID, st, spStepReady)
-	share := b.texts.T(loc, "bot.scan.share_text", map[string]any{"Name": st.Name, "Android": ScannerAndroidURL, "IOS": ScannerIOSURL, "Code": st.Code})
+	share := b.texts.T(loc, "bot.scan.share_text", map[string]any{"Name": st.Name, "Android": ScannerAndroidURL, "IOS": ScannerIOSURL, "Code": st.Code}) + b.spLinkTerm(loc, st, "\n")
 	esc := func(s string) string { return strings.ReplaceAll(url.QueryEscape(s), "+", "%20") }
 	text := head + "\n\n" + b.texts.T(loc, "bot.scan.advice", nil)
 
@@ -489,11 +505,22 @@ func (b *Bot) spSendPress(ctx context.Context, chatID int64, editMsgID *int, id 
 	loc := id.Locale()
 	st, _, found := b.loadScannerPassState(ctx, id.Link.TelegramUserID, id.Current.OrgID)
 	held := found && st.Code != "" && st.PassID != nil && *st.PassID == passID
+	if kind == "snd" && held {
+		// The controller may have been turned off, or a phone may have used
+		// the link, since it was made.
+		pass, err := b.arena.GetScannerPass(ctx, jwt, id.Current.OrgID, passID)
+		if err != nil {
+			b.spError(ctx, chatID, editMsgID, id, err, "home")
+			return
+		}
+		used := pass.Kind == spKindStanding && pass.Accepted >= pass.MaxDevices
+		held = spStatus(pass, time.Now()) == "on" && !used
+	}
 	switch {
 	case kind == "snd" && held:
 		b.spShowReady(ctx, chatID, editMsgID, id, st, b.spLinkText(loc, st))
 	case kind == "snd":
-		b.spNewLinkAsk(ctx, chatID, editMsgID, id, jwt, passID)
+		b.spNewLinkAsk(ctx, chatID, editMsgID, id, jwt, passID, false)
 	case !held:
 		b.spShow(ctx, chatID, editMsgID, b.texts.T(loc, "bot.scan.email_gone", nil), [][]models.InlineKeyboardButton{
 			spBtn(b.texts.T(loc, "bot.scan.link_btn", nil), "sp:ln:"+passID.String()),
@@ -540,30 +567,67 @@ func (b *Bot) spSendEmail(ctx context.Context, chatID int64, editMsgID *int, id 
 	}
 }
 
+// spShowOff says that the controller does not work now, and offers the one step
+// that changes it. A new link turns a controller on, so it is never made
+// without being asked for by name.
+func (b *Bot) spShowOff(ctx context.Context, chatID int64, editMsgID *int, id *Identity, pass ScannerPass, status string) {
+	loc := id.Locale()
+	pid := pass.Id.String()
+	text := "<b>" + Esc(spName(pass)) + "</b>\n" + b.texts.T(loc, "bot.scan.note_"+status, nil)
+	next := spBtn(b.texts.T(loc, "bot.scan.on_btn", nil), "sp:on:"+pid)
+	if status == "closed" {
+		next = spBtn(b.texts.T(loc, "bot.scan.cfg_btn", nil), "sp:cfg:"+pid)
+	}
+	b.spShow(ctx, chatID, editMsgID, text, [][]models.InlineKeyboardButton{next, b.spBackRow(loc, "sp:v:"+pid), b.spHomeRow(loc)})
+}
+
 // spNewLinkAsk asks what happens to the connected phone, and makes the link at
-// once when there is none.
-func (b *Bot) spNewLinkAsk(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, passID uuid.UUID) {
+// once when there is none. turnOn is the press that says "turn on"; without it
+// a controller that is off stays off.
+func (b *Bot) spNewLinkAsk(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, passID uuid.UUID, turnOn bool) {
 	loc := id.Locale()
 	pass, err := b.arena.GetScannerPass(ctx, jwt, id.Current.OrgID, passID)
 	if err != nil {
 		b.spError(ctx, chatID, editMsgID, id, err, "home")
 		return
 	}
-	if pass.Accepted == 0 {
-		b.spNewLink(ctx, chatID, editMsgID, id, jwt, passID, false)
+	status := spStatus(pass, time.Now())
+	if status == "closed" || (status == "off" && !turnOn) {
+		b.spShowOff(ctx, chatID, editMsgID, id, pass, status)
 		return
 	}
-	b.spShow(ctx, chatID, editMsgID, b.texts.T(loc, "bot.scan.link_q", map[string]any{
+	if pass.Accepted == 0 {
+		b.spNewLink(ctx, chatID, editMsgID, id, jwt, passID, false, turnOn)
+		return
+	}
+	question, replace, keep := "bot.scan.link_q", "sp:lr:", "sp:lk:"
+	if status == "off" {
+		question, replace, keep = "bot.scan.link_q_off", "sp:onr:", "sp:onk:"
+	}
+	b.spShow(ctx, chatID, editMsgID, b.texts.T(loc, question, map[string]any{
 		"Name": Esc(spName(pass)), "N": pass.Accepted, "Total": pass.MaxDevices,
 	}), [][]models.InlineKeyboardButton{
-		spBtn(b.texts.T(loc, "bot.scan.link_replace_btn", nil), "sp:lr:"+passID.String()),
-		spBtn(b.texts.T(loc, "bot.scan.link_keep_btn", nil), "sp:lk:"+passID.String()),
+		spBtn(b.texts.T(loc, "bot.scan.link_replace_btn", nil), replace+passID.String()),
+		spBtn(b.texts.T(loc, "bot.scan.link_keep_btn", nil), keep+passID.String()),
 		b.spBackRow(loc, "sp:v:"+passID.String()), b.spHomeRow(loc),
 	})
 }
 
-// spNewLink makes a new link and shows its ready screen.
-func (b *Bot) spNewLink(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, passID uuid.UUID, replace bool) {
+// spNewLink makes a new link and shows its ready screen. A controller that is
+// off is turned on only with turnOn.
+func (b *Bot) spNewLink(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, passID uuid.UUID, replace, turnOn bool) {
+	if !turnOn {
+		// An older screen: the controller may be off by now.
+		pass, err := b.arena.GetScannerPass(ctx, jwt, id.Current.OrgID, passID)
+		if err != nil {
+			b.spError(ctx, chatID, editMsgID, id, err, "home")
+			return
+		}
+		if status := spStatus(pass, time.Now()); status != "on" {
+			b.spShowOff(ctx, chatID, editMsgID, id, pass, status)
+			return
+		}
+	}
 	link, err := b.arena.LinkScannerPass(ctx, jwt, id.Current.OrgID, passID, replace)
 	if err != nil {
 		b.spError(ctx, chatID, editMsgID, id, err, "sp:v:"+passID.String())
@@ -575,7 +639,7 @@ func (b *Bot) spNewLink(ctx context.Context, chatID int64, editMsgID *int, id *I
 		return
 	}
 	st := scannerPassDialog{OrgID: id.Current.OrgID, PassID: &passID, Name: spName(pass), Code: link.Code, Link: link.Link,
-		Standing: pass.Kind == spKindStanding}
+		Standing: pass.Kind == spKindStanding, Phones: pass.MaxDevices}
 	if ev, ok := spPassEvent(pass); ok && !st.Standing {
 		st.EventID = ev
 	}
