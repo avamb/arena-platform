@@ -46,6 +46,20 @@ async function confirmPassword(page: Page) {
 }
 
 test.describe("shop (mock)", () => {
+  test("the shop funnel opens from the shop tabs with its steps, campaigns and products", async ({ page }) => {
+    await mockApi(page);
+    await mockShop(page);
+    await signIn(page);
+    await page.goto(`/o/${ORG_A}/shop/products`);
+    await page.getByTestId("shop-nav-funnel").click();
+    await expect(page.getByTestId("funnel-step")).toHaveCount(7);
+    await expect(page.getByTestId("shop-funnel-paid-orders")).toBeVisible();
+    await expect(page.getByTestId("shop-funnel-product").first()).toBeVisible();
+    if (process.env.FUNNEL_SHOT) await page.screenshot({ path: process.env.FUNNEL_SHOT, fullPage: true });
+    await noA11yViolations(page);
+    await noHorizontalScroll(page);
+  });
+
   test("the menu offers the shop, and the products list shows kind, status, price range and stock", async ({ page }) => {
     await mockApi(page);
     await mockShop(page);

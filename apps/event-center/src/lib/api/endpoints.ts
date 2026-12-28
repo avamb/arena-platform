@@ -16,6 +16,7 @@ import type {
   PageStatsResponse,
   PutContentTranslationRequest,
   SalesFunnelResponse,
+  ShopFunnelResponse,
 } from "@/lib/api/types";
 import type {
   BillingAccountInvoice,
@@ -1639,6 +1640,22 @@ export function fetchOrgFunnel(
 ): Promise<SalesFunnelResponse> {
   return call<SalesFunnelResponse>({
     route: API.orgFunnel,
+    params: { org_id: orgId },
+    query: {
+      from: window.from === "" ? undefined : window.from,
+      to: window.to === "" ? undefined : window.to,
+      refresh_names: window.refreshNames === true ? "1" : undefined,
+    },
+  });
+}
+
+// The funnel of the shop. Without a window the API answers the last 30 days in the shop's zone.
+export function fetchShopFunnel(
+  orgId: string,
+  window: { from?: string; to?: string; refreshNames?: boolean } = {},
+): Promise<ShopFunnelResponse> {
+  return call<ShopFunnelResponse>({
+    route: API.shopFunnel,
     params: { org_id: orgId },
     query: {
       from: window.from === "" ? undefined : window.from,

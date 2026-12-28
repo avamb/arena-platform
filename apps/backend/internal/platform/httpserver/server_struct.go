@@ -94,6 +94,7 @@ type Server struct {
 	publicFeedQueries     *gen.Queries
 	publicFeedRL          *publicFeedRateLimiter
 	funnelDedupe          salesfunnel.Deduper // duplicate filter of POST /v1/public/funnel, one per process
+	shopFunnelDedupe      salesfunnel.Deduper // the same for POST /v1/public/shop/{org_slug}/funnel
 	holdPricedHook        func(uuid.UUID)     // tests only: runs between the pricing and the confirmation of a hold checkout
 	shortLinks            *hgo.Handler        // GET /go/{code}, one per process (mount_go.go)
 	analytics             *analytics.Writer   // product analytics buffer, one per process, built on first use (mount_analytics.go)

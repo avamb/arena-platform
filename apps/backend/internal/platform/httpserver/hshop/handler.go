@@ -37,6 +37,7 @@
 //	GET  /v1/public/shop/{org_slug}/pages/{slug}
 //	GET  /v1/public/shop/{org_slug}/products/{slug}
 //	POST /v1/public/shop/{org_slug}/checkout
+//	POST /v1/public/shop/{org_slug}/funnel
 //
 // One-time promo codes for goods (promo_batches.go):
 //
@@ -60,12 +61,14 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hfeed"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/i18n"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/logging"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesfunnel"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shopsub"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/whitelabel"
@@ -109,6 +112,15 @@ type Options struct {
 	IPLimit        func(ip string) (bool, int)
 	TokenLimit     func(token string) (bool, int)
 	TrustedProxies int
+	// FunnelQueries writes the storefront funnel's counters
+	// (public_funnel.go); nil answers the beacon 503.
+	FunnelQueries *gen.Queries
+	// TrackLimit counts one beacon in the shop's bucket and in the client
+	// address's, before any database read (nil = unlimited).
+	TrackLimit func(key, ip string) (allowed bool, retryAfterSeconds int)
+	// FunnelDedupe drops the same visitor's repeated beacon of one day. It
+	// must outlive the handler (one per process); nil counts every beacon.
+	FunnelDedupe *salesfunnel.Deduper
 	// CheckoutIPLimit is the checkout's own budget per shop and client
 	// address, counted once the body is valid JSON: placing an order holds
 	// stock, so it is far tighter than reading the catalog. 0 means

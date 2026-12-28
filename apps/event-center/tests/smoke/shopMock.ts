@@ -287,6 +287,32 @@ export async function mockShop(page: Page, permissions: string[] = MANAGER): Pro
     if (!path.startsWith("/shop/")) return route.fallback();
     if (!state.permissions.includes("shop.read")) return json(route, 403, { error: { code: "permissions.denied", message: "no" } });
 
+    if (path === "/shop/funnel" && m === "GET") {
+      const steps = (counts: number[]) =>
+        ["shop_view", "product_view", "add_to_cart", "checkout_open", "order_created", "payment_open", "paid"].map((step, i) => ({
+          step,
+          count: counts[i],
+          suspect_count: i === 0 ? 7 : 0,
+          // The counters started inside the window: the order step has no share.
+          share_of_previous: i === 0 || i === 4 ? null : counts[i] / counts[i - 1],
+        }));
+      const ils = (amount_minor: number) => [{ currency: "ILS", amount_minor }];
+      return json(route, 200, {
+        from: "2026-09-07",
+        to: "2026-10-06",
+        timezone: "Asia/Jerusalem",
+        browser_since: "2026-09-20",
+        steps: steps([420, 260, 90, 41, 35, 33, 28]),
+        paid_orders: 29,
+        revenue: ils(812000),
+        sources: [
+          { utm_source: "ig", utm_campaign: "120210000000000001", utm_campaign_name: "Autumn goods", traffic_kind: "ad", steps: steps([300, 190, 60, 28, 22, 21, 18]), paid_orders: 19, revenue: ils(530000) },
+          { utm_source: "", utm_campaign: "", utm_campaign_name: null, traffic_kind: "other", steps: steps([120, 70, 30, 13, 13, 12, 10]), paid_orders: 10, revenue: ils(282000) },
+        ],
+        traffic_summary: { ad_views: 300, other_views: 120, meta_unlabeled_views: 0 },
+        products: [{ product_id: "0193f01a-0000-7000-8000-0000000000c1", slug: "gift-set", title: "Gift set", product_view: 140, add_to_cart: 51, paid: 17 }],
+      });
+    }
     if (path === "/shop/storefront" && m === "PUT") {
       const body = req.postDataJSON() as { enabled: boolean };
       write(JSON.stringify(body));

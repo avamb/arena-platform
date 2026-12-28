@@ -215,6 +215,44 @@ export type SalesFunnelMoney = S["SalesFunnelMoney"];
 export type SalesFunnelSource = S["SalesFunnelSource"];
 export type SalesFunnelSalesLink = S["SalesFunnelSalesLink"];
 export type SalesFunnelGateway = S["SalesFunnelGateway"];
+// The sales funnel of the shop (GET .../shop/funnel), the schema ShopFunnelResponse
+// of openapi.yaml. A null count means "no data".
+export interface ShopFunnelStep {
+  step: string;
+  count: number | null;
+  suspect_count: number;
+  share_of_previous: number | null;
+}
+export interface ShopFunnelSource {
+  utm_source: string;
+  utm_campaign: string;
+  utm_campaign_name: string | null;
+  traffic_kind: "ad" | "meta_unlabeled" | "other";
+  steps: ShopFunnelStep[];
+  paid_orders: number;
+  revenue: SalesFunnelMoney[];
+}
+export interface ShopFunnelProduct {
+  product_id: string;
+  slug: string;
+  title: string;
+  product_view: number | null;
+  add_to_cart: number | null;
+  paid: number;
+}
+export interface ShopFunnelResponse {
+  from: string;
+  to: string;
+  timezone: string;
+  /** The first day with a browser counter of this shop, null when there never was one. */
+  browser_since: string | null;
+  steps: ShopFunnelStep[];
+  paid_orders: number;
+  revenue: SalesFunnelMoney[];
+  sources: ShopFunnelSource[];
+  traffic_summary: { ad_views: number; other_views: number; meta_unlabeled_views: number } | null;
+  products: ShopFunnelProduct[];
+}
 // Clicks from the organizer's site to outside box offices. Written by hand until
 // the OpenAPI schema of the route is generated.
 export type OutboundClicksResponse = {

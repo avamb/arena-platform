@@ -410,6 +410,8 @@ export const API = {
   shopSaleStop: { method: "POST", path: "/v1/organizations/{org_id}/shop/sales/{sale_id}/stop" },
   shopSaleDuplicate: { method: "POST", path: "/v1/organizations/{org_id}/shop/sales/{sale_id}/duplicate" },
   shopSalePreview: { method: "GET", path: "/v1/organizations/{org_id}/shop/sales/{sale_id}/preview" },
+  // The sales funnel of the shop.
+  shopFunnel: { method: "GET", path: "/v1/organizations/{org_id}/shop/funnel" },
   // One-time promo codes for goods: batches, deactivation, the codes as CSV.
   shopPromoBatches: { method: "GET", path: "/v1/organizations/{org_id}/shop/promo-batches" },
   shopPromoBatchCreate: { method: "POST", path: "/v1/organizations/{org_id}/shop/promo-batches" },

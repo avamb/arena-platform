@@ -24808,6 +24808,130 @@ type ShopFulfillmentRequest struct {
 	Tracking *string `json:"tracking"`
 }
 
+// ShopFunnelProduct What one product of the shop did in the window.
+type ShopFunnelProduct struct {
+	// AddToCart Visitors who put the product in the cart, each once a day for the same utm pair. Null when the window has no browser figures.
+	AddToCart *int64 `json:"add_to_cart"`
+
+	// Paid Paid orders that contain the product, in any variant.
+	Paid int64 `json:"paid"`
+
+	// ProductId The product.
+	ProductId openapi_types.UUID `json:"product_id"`
+
+	// ProductView Visitors who opened the product, each once a day for the same utm pair. Null when the window has no browser figures.
+	ProductView *int64 `json:"product_view"`
+
+	// Slug The product's slug.
+	Slug string `json:"slug"`
+
+	// Title The product's title. A deleted product keeps it.
+	Title string `json:"title"`
+}
+
+// ShopFunnelRequest Body of POST /v1/public/shop/{org_slug}/funnel, the storefront's funnel
+// beacon. At most 2 KiB. Unknown fields are ignored.
+type ShopFunnelRequest struct {
+	// ProductSlug Slug of the product, for `product_view` (required, without it nothing is counted) and `add_to_cart`. Ignored for the other steps.
+	ProductSlug *string `json:"product_slug,omitempty"`
+
+	// Step What the visitor did: `shop_view` (opened the shop), `product_view` (opened a product), `add_to_cart` (put a product in the cart) or `checkout_open` (opened the checkout). Any other value is not counted.
+	Step string `json:"step"`
+
+	// UtmCampaign The visit's `utm_campaign`, cleaned like `utm_source`.
+	UtmCampaign *string `json:"utm_campaign,omitempty"`
+
+	// UtmSource The visit's `utm_source`. A value with characters outside `A-Z a-z 0-9 . _ ~ -` is counted as empty.
+	UtmSource *string `json:"utm_source,omitempty"`
+}
+
+// ShopFunnelResponse The sales funnel of an organization's shop for a window of days:
+// shop_view, product_view, add_to_cart, checkout_open, order_created,
+// payment_open, paid. The browser steps come from the storefront's
+// anonymous beacon, the order steps from the orders placed on the
+// storefront (goods sold with tickets, subscription charges and imported
+// orders are not in it). An order belongs to the day it was placed. A guide
+// for the organizer, not proof for an advertising account.
+type ShopFunnelResponse struct {
+	// BrowserSince The first day, `YYYY-MM-DD`, the shop has any browser counter; null when it never had one. When it is null or after `to`, every browser figure in the answer is null.
+	BrowserSince *string `json:"browser_since"`
+
+	// From First day of the window, `YYYY-MM-DD`.
+	From string `json:"from"`
+
+	// PaidOrders Paid orders of the window. The step `paid` counts buyers, so it may be smaller.
+	PaidOrders int64 `json:"paid_orders"`
+
+	// Products The products viewed, put in a cart or bought in the window, the most viewed first, at most 50.
+	Products []ShopFunnelProduct `json:"products"`
+
+	// Revenue The total of the paid orders minus what was refunded, per currency. A currency whose net is 0 is left out.
+	Revenue []SalesFunnelMoney `json:"revenue"`
+
+	// Sources The funnel by utm pair, the biggest first, at most 50.
+	Sources []ShopFunnelSource `json:"sources"`
+
+	// Steps The seven steps, in funnel order.
+	Steps []ShopFunnelStep `json:"steps"`
+
+	// Timezone IANA zone of the shop that decides which day a step belongs to, `UTC` when the shop has none.
+	Timezone string `json:"timezone"`
+
+	// To Last day of the window (inclusive), `YYYY-MM-DD`.
+	To string `json:"to"`
+
+	// TrafficSummary The step `shop_view` summed by traffic kind over every source, also those past the list's limit; null when the window has no browser figures.
+	TrafficSummary *SalesFunnelTrafficSummary `json:"traffic_summary"`
+}
+
+// ShopFunnelSource The shop's funnel of one source, the pair of `utm_source` and
+// `utm_campaign` the visit carried. The order steps take the pair from the
+// order's attribution. Visits without utm are the pair of two empty strings.
+type ShopFunnelSource struct {
+	// PaidOrders Paid orders of this source. The step `paid` counts buyers, so it may be smaller.
+	PaidOrders int64 `json:"paid_orders"`
+
+	// Revenue The total of the paid orders of this source minus what was refunded, per currency. A currency whose net is 0 is left out.
+	Revenue []SalesFunnelMoney `json:"revenue"`
+
+	// Steps The seven steps, in funnel order.
+	Steps []ShopFunnelStep `json:"steps"`
+
+	// TrafficKind How the visit got here: `ad` (a Meta source with a numeric campaign id), `meta_unlabeled` (a Meta source with no campaign) or `other`.
+	TrafficKind string `json:"traffic_kind"`
+
+	// UtmCampaign The cleaned `utm_campaign`, empty when none.
+	UtmCampaign string `json:"utm_campaign"`
+
+	// UtmCampaignName The Meta campaign name, set when `utm_campaign` is a campaign id whose name the organization's Meta connection has read. Null otherwise; show the id then.
+	UtmCampaignName *string `json:"utm_campaign_name"`
+
+	// UtmSource The cleaned `utm_source`, empty when none.
+	UtmSource string `json:"utm_source"`
+}
+
+// ShopFunnelStep One step of the shop's sales funnel.
+type ShopFunnelStep struct {
+	// Count People who reached the step. A browser step counts a visitor once a
+	// day for the same utm pair; an order step counts buyers (the customer or the
+	// order's e-mail, per day), not attempts. Null for the four browser
+	// steps when the window has no browser figures: show "no data" then,
+	// not 0. Probable bots are not in it.
+	Count *int64 `json:"count"`
+
+	// ShareOfPrevious The count divided by the previous step's count, 0 to 1 and sometimes above 1 (the browser counters are a guide). Null for the first step, when either count is unknown or the previous one is 0, and for `order_created` when the window starts on or before `browser_since` (the browser steps then cover less time than the orders).
+	ShareOfPrevious *float64 `json:"share_of_previous"`
+
+	// Step One of seven values, in funnel order: `shop_view`, `product_view`,
+	// `add_to_cart`, `checkout_open`, `order_created`, `payment_open`,
+	// `paid`. The storefront's beacon counts the first four; the last
+	// three are counted from the shop's orders.
+	Step string `json:"step"`
+
+	// SuspectCount Hits of the beacon counted apart because the browser looked like a bot. Always 0 for the steps counted from the orders.
+	SuspectCount int64 `json:"suspect_count"`
+}
+
 // ShopImage A picture of a product.
 type ShopImage struct {
 	// Alt Alternative text.
@@ -32253,6 +32377,18 @@ type GetShopCounterPromoIssuedCsvParams struct {
 	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
 }
 
+// GetShopFunnelParams defines parameters for GetShopFunnel.
+type GetShopFunnelParams struct {
+	// From First day, `YYYY-MM-DD`, in the shop's zone. Default 29 days before `to`.
+	From *string `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Last day (inclusive), `YYYY-MM-DD`, in the shop's zone. Default today.
+	To *string `form:"to,omitempty" json:"to,omitempty"`
+
+	// RefreshNames Send `1` to read the Meta campaign names again now, as in `GET /v1/organizations/{org_id}/funnel` (at most once a minute per organization, shared with that route).
+	RefreshNames *string `form:"refresh_names,omitempty" json:"refresh_names,omitempty"`
+}
+
 // ListShopOrdersParams defines parameters for ListShopOrders.
 type ListShopOrdersParams struct {
 	// Status Only orders of this status: `pending_payment`, `paid`, `shipped`, `cancelled`, `expired`, `refunded`, `partially_refunded` or `manual_review`.
@@ -34025,6 +34161,9 @@ type CreatePublicShopSubscriptionSessionJSONRequestBody = ShopSubscriptionSessio
 
 // CreatePublicShopCheckoutJSONRequestBody defines body for CreatePublicShopCheckout for application/json ContentType.
 type CreatePublicShopCheckoutJSONRequestBody = ShopCheckoutRequest
+
+// PostPublicShopFunnelJSONRequestBody defines body for PostPublicShopFunnel for application/json ContentType.
+type PostPublicShopFunnelJSONRequestBody = ShopFunnelRequest
 
 // CreatePublicShopSubscriptionJSONRequestBody defines body for CreatePublicShopSubscription for application/json ContentType.
 type CreatePublicShopSubscriptionJSONRequestBody = PublicShopSubscribeRequest

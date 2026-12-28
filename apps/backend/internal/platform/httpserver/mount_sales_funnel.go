@@ -6,6 +6,11 @@ package httpserver
 // and ties the event to the path organization inside the handler (a foreign or
 // deleted event is the route's own 404 event.not_found). The public beacon that
 // feeds it (POST /v1/public/funnel) is mounted in mount_catalog.go.
+//
+// The merchandise shop's funnel is served by the same handler (it shares the
+// campaign names and their once-a-minute refresh) but under the shop's own
+// rules: shop.read and the shop module (shopFull). Its beacon is mounted in
+// mount_shop.go.
 
 import (
 	"github.com/go-chi/chi/v5"
@@ -29,6 +34,10 @@ func (s *Server) mountSalesFunnelRoutes(r chi.Router) {
 		pr.Get("/organizations/{org_id}/funnel", s.orgGated(h.HandleGetOrg))
 		pr.Get("/organizations/{org_id}/events/{event_id}/funnel", s.orgGated(h.HandleGet))
 		pr.Get("/organizations/{org_id}/events/{event_id}/outbound-clicks", s.orgGated(h.HandleOutboundClicks))
+	})
+	r.Group(func(pr chi.Router) {
+		s.applyAuth(pr, "shop.read", "shop")
+		pr.Get("/organizations/{org_id}/shop/funnel", s.orgGated(s.shopFull(h.HandleGetShop)))
 	})
 }
 

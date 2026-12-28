@@ -101,3 +101,29 @@ export function captureAttribution(search: string, store?: KeyValueStore, now: D
   }
   return merged;
 }
+
+export type FunnelLabels = Pick<Attribution, 'utm_source' | 'utm_campaign'>;
+
+/**
+ * The two labels a funnel counter carries, by the server's rule: a bare fbclid visit after a
+ * Meta campaign that landed at most the window before it is counted to that campaign;
+ * otherwise the last touch.
+ */
+export function funnelLabels(a: Attribution | null): FunnelLabels {
+  if (!a) return {};
+  let src: FunnelLabels = a;
+  const first = a.first;
+  if (
+    a.utm_medium === 'fbclid' &&
+    !a.utm_campaign &&
+    first?.utm_campaign &&
+    META_SOURCES.has(String(first.utm_source ?? '').trim().toLowerCase()) &&
+    Date.parse(a.landed_at ?? '') - Date.parse(first.landed_at ?? '') <= ATTRIBUTION_WINDOW_MS
+  ) {
+    src = first;
+  }
+  return {
+    ...(src.utm_source ? { utm_source: src.utm_source } : {}),
+    ...(src.utm_campaign ? { utm_campaign: src.utm_campaign } : {}),
+  };
+}

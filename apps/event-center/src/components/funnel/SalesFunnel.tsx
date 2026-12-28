@@ -1,27 +1,32 @@
 import { useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { fetchEventFunnel, fetchOrgFunnel } from "@/lib/api/endpoints";
 import type { SalesFunnelMoney, SalesFunnelResponse } from "@/lib/api/types";
-import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
+import { formatDateTime, formatNumber } from "@/lib/format";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import {
   deliveryRows,
-  formatShare,
   funnelRows,
   isEmptyFunnel,
   lastDays,
   paidBySource,
   sourceColumns,
-  sourceDisplayName,
   sourceRows,
   visibleFunnel,
   type DeliveryCounts,
-  type FunnelRow,
+  type SourceRow,
 } from "@/lib/salesFunnel";
 import { Empty, ErrorBox, Loading } from "@/components/ui";
 import { Bars } from "./Bars";
 import { OutboundClicks } from "./OutboundClicks";
-import "./funnel.css";
+import {
+  moneyList,
+  PeriodFilter,
+  RefreshNamesButton,
+  SourcesTable,
+  StepList,
+  useRefreshNames,
+} from "./shared";
 
 /**
  * "Sales funnel" of an event, or of the whole organization when no event is given
@@ -49,7 +54,6 @@ export function SalesFunnel({
 
   // The picker must not empty while the next window loads.
   const lastSessions = useRef<SalesFunnelResponse["sessions"]>([]);
-  const queryClient = useQueryClient();
   const queryKey =
     eventId === undefined
       ? ["orgFunnel", orgId, from, to]
@@ -63,17 +67,9 @@ export function SalesFunnel({
     queryFn: () => load(false),
     retry: false,
   });
-  const [refreshing, setRefreshing] = useState(false);
-  const refreshNames = async () => {
-    setRefreshing(true);
-    try {
-      queryClient.setQueryData(queryKey, await load(true));
-    } catch {
-      // Best effort: the funnel on screen stays as it was.
-    } finally {
-      setRefreshing(false);
-    }
-  };
+  const { refreshing, refreshNames } = useRefreshNames(queryKey, () =>
+    load(true),
+  );
 
   const n = (v: number) => formatNumber(v, locale);
   const stepLabel = (step: string) => {
@@ -81,11 +77,7 @@ export function SalesFunnel({
     return typeof text === "string" && text !== "" ? text : step;
   };
   const money = (list: readonly SalesFunnelMoney[]) =>
-    list.length === 0
-      ? "—"
-      : list
-          .map((m) => formatMoney(m.amount_minor, m.currency, locale))
-          .join(" + ");
+    moneyList(list, locale);
 
   const preset = (days: number) => {
     // The venue's days, not the browser's: the API reads from and to in the venue's zone.
@@ -93,49 +85,6 @@ export function SalesFunnel({
     setFrom(w.from);
     setTo(w.to);
   };
-
-  const stepList = (rows: readonly FunnelRow[], testId: string) => (
-    <ol className="funnel-steps" data-testid={testId}>
-      {rows.map((r, i) => (
-        <li
-          key={r.step}
-          className="funnel-step"
-          data-testid="funnel-step"
-          data-step={r.step}
-        >
-          {i > 0 && r.share !== null && (
-            <p
-              className="funnel-transition card-meta"
-              data-testid="funnel-transition"
-            >
-              {r.lost === null
-                ? t("funnel.transitionNoLoss", {
-                    share: formatShare(r.share, locale),
-                  })
-                : t("funnel.transition", {
-                    share: formatShare(r.share, locale),
-                    lost: r.lost,
-                  })}
-            </p>
-          )}
-          <p className="funnel-step-figures">
-            <span className="funnel-step-name">{stepLabel(r.step)}</span>
-            <strong data-testid="funnel-count">
-              {r.count === null ? "—" : n(r.count)}
-            </strong>
-            {r.suspect > 0 && (
-              <span className="card-meta">
-                {t("funnel.suspect", { count: n(r.suspect) })}
-              </span>
-            )}
-          </p>
-          <div className="funnel-bar-track" aria-hidden="true">
-            <div className="funnel-bar" style={{ width: `${r.bar}%` }} />
-          </div>
-        </li>
-      ))}
-    </ol>
-  );
 
   const counts = (
     c: DeliveryCounts | null,
@@ -180,10 +129,12 @@ export function SalesFunnel({
     <div data-testid="sales-funnel">
       <p className="card-meta">{t("funnel.note")}</p>
 
-      <form
-        className="funnel-filters"
-        onSubmit={(e) => e.preventDefault()}
-        data-testid="funnel-filters"
+      <PeriodFilter
+        from={from}
+        to={to}
+        onFrom={setFrom}
+        onTo={setTo}
+        onPreset={preset}
       >
         {eventId !== undefined && (
           <div>
@@ -205,40 +156,7 @@ export function SalesFunnel({
             </select>
           </div>
         )}
-        <div>
-          <label htmlFor="funnel-from">{t("funnel.from")}</label>
-          <input
-            id="funnel-from"
-            type="date"
-            value={from}
-            onChange={(e) => setFrom(e.target.value)}
-            data-testid="funnel-from"
-          />
-        </div>
-        <div>
-          <label htmlFor="funnel-to">{t("funnel.to")}</label>
-          <input
-            id="funnel-to"
-            type="date"
-            value={to}
-            onChange={(e) => setTo(e.target.value)}
-            data-testid="funnel-to"
-          />
-        </div>
-      </form>
-      <div className="funnel-presets">
-        {[1, 7, 30, 90].map((d) => (
-          <button
-            key={d}
-            type="button"
-            className="btn"
-            onClick={() => preset(d)}
-            data-testid={`funnel-preset-${d}`}
-          >
-            {d === 1 ? t("funnel.today") : t("funnel.lastDays", { days: d })}
-          </button>
-        ))}
-      </div>
+      </PeriodFilter>
 
       {funnel.isLoading && <Loading />}
       {funnel.error !== null && (
@@ -265,7 +183,11 @@ export function SalesFunnel({
                     {t("funnel.noBrowser")}
                   </p>
                 )}
-                {stepList(visible?.rows ?? [], "funnel-main")}
+                <StepList
+                  rows={visible?.rows ?? []}
+                  testId="funnel-main"
+                  stepLabel={stepLabel}
+                />
                 <p data-testid="funnel-revenue">
                   <span>{t("funnel.revenue")}: </span>
                   <strong>{money(data.revenue)}</strong>
@@ -275,19 +197,11 @@ export function SalesFunnel({
               {rows.length > 0 && (
                 <section aria-labelledby="funnel-sources-title">
                   <h2 id="funnel-sources-title">{t("funnel.sources")}</h2>
-                  {rows.some((r) => /^[0-9]+$/.test(r.campaign) && !r.campaignName) && (
-                    <p>
-                      <button
-                        type="button"
-                        className="btn"
-                        data-testid="funnel-refresh-names"
-                        disabled={refreshing}
-                        onClick={() => void refreshNames()}
-                      >
-                        {t("funnel.refreshNames")}
-                      </button>
-                    </p>
-                  )}
+                  <RefreshNamesButton
+                    rows={rows}
+                    refreshing={refreshing}
+                    onRefresh={() => void refreshNames()}
+                  />
                   <p className="card-meta" data-testid="funnel-traffic-summary">
                     {t("funnel.traffic.summary", {
                       ad: n(data.traffic_summary?.ad_views ?? 0),
@@ -308,73 +222,15 @@ export function SalesFunnel({
                       />
                     </>
                   )}
-                  <div className="table-wrap">
-                    <table className="table funnel-sources">
-                      <thead>
-                        <tr>
-                          <th scope="col">{t("funnel.col.source")}</th>
-                          <th scope="col">{t("funnel.col.campaign")}</th>
-                          {columns.map((s) => (
-                            <th key={s} scope="col">
-                              {stepLabel(s)}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {rows.map((r) => (
-                          <tr key={r.key} data-testid="funnel-source">
-                            <th scope="row" data-label={t("funnel.col.source")}>
-                              {r.direct ? t("funnel.direct") : sourceDisplayName(r.source)}{" "}
-                              <span
-                                className="badge"
-                                data-testid="funnel-traffic-kind"
-                                data-kind={r.trafficKind}
-                                title={
-                                  r.trafficKind === "meta_unlabeled"
-                                    ? t("funnel.traffic.metaUnlabeledHint")
-                                    : undefined
-                                }
-                              >
-                                {t(
-                                  r.trafficKind === "ad"
-                                    ? "funnel.traffic.ad"
-                                    : r.trafficKind === "meta_unlabeled"
-                                      ? "funnel.traffic.metaUnlabeled"
-                                      : "funnel.traffic.other",
-                                )}
-                              </span>
-                            </th>
-                            <td data-label={t("funnel.col.campaign")}>
-                              <span className="funnel-campaign">
-                              {r.campaignName ? (
-                                <span title={r.campaign}>{r.campaignName}</span>
-                              ) : (
-                                r.campaign
-                              )}
-                              {r.trafficKind === "ad" && (
-                                <>
-                                  {" "}
-                                  <a
-                                    href={`/o/${orgId}/ads/overview`}
-                                    data-testid="funnel-ads-link"
-                                  >
-                                    {t("funnel.traffic.adsLink")}
-                                  </a>
-                                </>
-                              )}
-                              </span>
-                            </td>
-                            {columns.map((s) => (
-                              <td key={s} data-label={stepLabel(s)}>
-                                {n(r.counts[s] ?? 0)}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <SourcesTable
+                    orgId={orgId}
+                    rows={rows}
+                    columns={columns.map((s) => ({
+                      key: s,
+                      label: stepLabel(s),
+                      cell: (r: SourceRow) => n(r.counts[s] ?? 0),
+                    }))}
+                  />
                 </section>
               )}
 
@@ -419,10 +275,11 @@ export function SalesFunnel({
                 >
                   <h2 id="funnel-gateway-title">{t("funnel.gateway.title")}</h2>
                   <p className="card-meta">{t("funnel.gateway.note")}</p>
-                  {stepList(
-                    funnelRows(data.gateway.steps),
-                    "funnel-gateway-steps",
-                  )}
+                  <StepList
+                    rows={funnelRows(data.gateway.steps)}
+                    testId="funnel-gateway-steps"
+                    stepLabel={stepLabel}
+                  />
                   <p>
                     <span>{t("funnel.revenue")}: </span>
                     <strong>{money(data.gateway.revenue)}</strong>

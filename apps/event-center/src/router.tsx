@@ -67,6 +67,7 @@ import { ShopOrderScreen } from "@/screens/ShopOrderScreen";
 import { ShopSettingsScreen } from "@/screens/ShopSettingsScreen";
 import { ShopSalesScreen } from "@/screens/ShopSalesScreen";
 import { ShopCounterPromosScreen } from "@/screens/ShopCounterPromosScreen";
+import { ShopFunnelScreen } from "@/screens/ShopFunnelScreen";
 import { ShopPromoCodesScreen } from "@/screens/ShopPromoCodesScreen";
 import { ShopSubscriptionPlansScreen } from "@/screens/ShopSubscriptionPlansScreen";
 import { ShopSubscribersScreen } from "@/screens/ShopSubscribersScreen";
@@ -505,6 +506,12 @@ const shopCounterPromosRoute = createRoute({
   component: shopGated(ShopCounterPromosScreen),
 });
 
+const shopFunnelRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/shop/funnel",
+  component: shopGated(ShopFunnelScreen),
+});
+
 const shopSubscribersRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/shop/subscriptions",
@@ -598,6 +605,7 @@ export const routeTree = rootRoute.addChildren([
     shopSalesRoute,
     shopPromoCodesRoute,
     shopCounterPromosRoute,
+    shopFunnelRoute,
     shopSubscribersRoute,
     shopSubscriptionPlansRoute,
     shopSubscriptionsAttentionRoute,

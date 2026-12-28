@@ -43,6 +43,11 @@ export function ShopNav({ orgId }: { orgId: string }) {
         </Link>
       )}
       {!ordersOnly && (
+        <Link to="/o/$orgId/shop/funnel" params={{ orgId }} className="tab" activeProps={active} data-testid="shop-nav-funnel">
+          {t("shop.nav.funnel")}
+        </Link>
+      )}
+      {!ordersOnly && (
         <Link to="/o/$orgId/shop/settings" params={{ orgId }} className="tab" activeProps={active} data-testid="shop-nav-settings">
           {t("shop.nav.settings")}
         </Link>
