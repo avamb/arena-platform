@@ -121,4 +121,17 @@ describe('Meta pixel on the shop domain', () => {
     await tick(60);
     expect(events().filter((e) => e === 'Purchase').length).toBe(1);
   });
+
+  it('"buy now" is an AddToCart with the quantity, then an InitiateCheckout', async () => {
+    await go('/products/a');
+    await until(() => document.querySelector('[data-buy-now]') !== null, 'the buy button');
+    const form = document.getElementById('product-form-product__main') as HTMLFormElement;
+    (form.elements.namedItem('quantity') as HTMLInputElement).value = '3';
+    const before = queue().length;
+    document.querySelector<HTMLElement>('[data-buy-now]')?.click();
+    await until(() => document.getElementById('checkout-form') !== null, 'the checkout form');
+    const sent = queue().slice(before);
+    expect(sent.filter((c) => c[1] === 'AddToCart')).toEqual([['track', 'AddToCart', expect.objectContaining({ content_ids: ['a'], num_items: 3, value: 90 })]]);
+    expect(sent.map((c) => c[1])).toEqual(['AddToCart', 'PageView', 'InitiateCheckout']);
+  });
 });
