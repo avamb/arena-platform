@@ -39,8 +39,8 @@ const PartnerAgent = "arenasoldout"
 // Purchase is what a sender needs; Email and Phone are filled only when the
 // buyer's tracking consent is true.
 type Purchase struct {
-	OrderID     string // event_id for Meta, dedup with a browser event
-	OrderNumber string // transaction_id for GA4 (orders.system_id)
+	OrderID     string // event_id for Meta, dedup with a browser event (ShopEventID for a shop order)
+	OrderNumber string // transaction_id for GA4 (orders.system_id, shop_orders.number)
 	Value       float64
 	Currency    string
 	EventTime   time.Time

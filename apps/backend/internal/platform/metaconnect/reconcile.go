@@ -43,8 +43,10 @@ var metaSources = map[string]bool{
 // IsMetaSource reports whether a utm_source value names Meta (case-insensitive).
 func IsMetaSource(s string) bool { return metaSources[strings.ToLower(strings.TrimSpace(s))] }
 
-// OrderGroup is the paid orders of one (utm_source, utm_campaign, currency).
-// RevenueMinor is the order total minus the succeeded refunds of those orders.
+// OrderGroup is the paid ticket and shop orders of one (utm_source,
+// utm_campaign, currency). RevenueMinor is the order totals minus their
+// refunds, plus the goods bought with those ticket orders; Orders may be 0
+// when only such goods fall into the period.
 type OrderGroup struct {
 	Source       string
 	Campaign     string
@@ -87,8 +89,8 @@ type Reconciliation struct {
 // QueryOrderGroups reads the organization's paid orders of the report period
 // (paid_at in [since 00:00, until+1 day 00:00) in the ad account's timezone;
 // an empty or unknown zone means UTC), grouped by UTM labels and
-// currency. The labels come from orders.attribution, and from the sales link
-// when the order carries none. Always scoped to orgID.
+// currency. The labels come from the order's attribution, and from the sales
+// link when a ticket order carries none. Always scoped to orgID.
 func QueryOrderGroups(ctx context.Context, q Querier, orgID uuid.UUID, since, until, timezone string) ([]OrderGroup, error) {
 	from, to, err := PeriodBounds(since, until, timezone)
 	if err != nil {
@@ -131,38 +133,76 @@ func PeriodBounds(since, until, timezone string) (time.Time, time.Time, error) {
 	return from, last.AddDate(0, 0, 1), nil
 }
 
-// orderGroupsSQL: a refund reaches its order the way ListSessionSummaryRefunds
+// orderGroupsSQL counts two kinds of paid orders of the organization:
+//   - ticket orders (not test, not complimentary), and
+//   - storefront merchandise orders (shop_orders origin 'shop', source 'web';
+//     'shopify' is an old import), one order each, revenue total -
+//     refunded_minor, labels from shop_orders.attribution (no sales link).
+//
+// Goods bought with tickets ('ticket_cart', 'ticket_topup' with a
+// ticket_order_id) are not inside orders.total: their total - refunded_minor
+// is added to the group of the labels of THAT ticket order, with orders +0
+// (the ticket order is the order that is counted). Their own paid_at decides
+// the period, so a ticket order outside it still gets the goods money, with
+// orders 0. The currency is always the one of the money itself, never
+// converted. Origin 'subscription' is excluded: a monthly charge is not a
+// visit.
+//
+// A refund of tickets reaches its order the way ListSessionSummaryRefunds
 // ties it to a session: through the order it names, else the ticket it names,
 // else (older provider refunds) the checkout session of its payment intent.
 // Only succeeded refunds count; the referral cashback is money to a referrer,
 // not a refund to a buyer.
-// Attribution is read through a rule (eff): a bare fbclid last touch gives way
-// to a Meta campaign first touch at most 90 days older. Its source list mirrors
-// metaSources.
+// Attribution of ticket and shop orders is read through one rule (eff): a bare
+// fbclid last touch gives way to a Meta campaign first touch at most 90 days
+// older. Its source list mirrors metaSources.
 const orderGroupsSQL = `
-WITH o AS (
-    SELECT o.id, o.currency::text AS currency, o.total,
+WITH goods AS (
+    SELECT so.id, so.origin, so.ticket_order_id, so.currency::text AS currency,
+           so.total - so.refunded_minor AS amount, so.attribution
+    FROM   shop_orders so
+    WHERE so.org_id = $1
+      AND  so.origin IN ('shop', 'ticket_cart', 'ticket_topup')
+      AND  so.source = 'web'
+      AND  so.status IN ('paid', 'shipped', 'partially_refunded', 'refunded')
+      AND  so.paid_at >= $2 AND so.paid_at < $3
+), tickets_paid AS (
+    SELECT o.id, o.currency::text AS currency, o.total, o.attribution, o.sales_link_id, o.paid_at
+    FROM   orders o
+    WHERE o.org_id = $1
+      AND  o.status IN ('paid', 'partially_refunded', 'refunded')
+      AND  NOT o.is_test
+      AND  o.source <> 'complimentary'
+), items AS (
+    SELECT t.id, t.currency, t.total, 1 AS n, t.attribution, t.sales_link_id
+    FROM   tickets_paid t
+    WHERE  t.paid_at >= $2 AND t.paid_at < $3
+    UNION ALL
+    SELECT g.id, g.currency, g.amount, 1, g.attribution, NULL::uuid
+    FROM   goods g
+    WHERE  g.origin = 'shop'
+    UNION ALL
+    SELECT NULL::uuid, g.currency, g.amount, 0, t.attribution, t.sales_link_id
+    FROM   goods g JOIN tickets_paid t ON t.id = g.ticket_order_id
+    WHERE  g.origin <> 'shop'
+), o AS (
+    SELECT i.id, i.currency, i.total, i.n,
            CASE WHEN COALESCE(eff.a->>'utm_source', '') <> '' OR COALESCE(eff.a->>'utm_campaign', '') <> ''
                 THEN eff.a->>'utm_source' ELSE sl.utm->>'utm_source' END AS src,
            CASE WHEN COALESCE(eff.a->>'utm_source', '') <> '' OR COALESCE(eff.a->>'utm_campaign', '') <> ''
                 THEN eff.a->>'utm_campaign' ELSE sl.utm->>'utm_campaign' END AS cmp
-    FROM   orders o
-    LEFT JOIN sales_links sl ON sl.id = o.sales_link_id AND sl.org_id = o.org_id
+    FROM   items i
+    LEFT JOIN sales_links sl ON sl.id = i.sales_link_id AND sl.org_id = $1
     CROSS JOIN LATERAL (
-        SELECT CASE WHEN o.attribution->>'utm_medium' = 'fbclid'
-                     AND COALESCE(o.attribution->>'utm_campaign', '') = ''
-                     AND COALESCE(o.attribution#>>'{first,utm_campaign}', '') <> ''
-                     AND lower(btrim(o.attribution#>>'{first,utm_source}')) IN
+        SELECT CASE WHEN i.attribution->>'utm_medium' = 'fbclid'
+                     AND COALESCE(i.attribution->>'utm_campaign', '') = ''
+                     AND COALESCE(i.attribution#>>'{first,utm_campaign}', '') <> ''
+                     AND lower(btrim(i.attribution#>>'{first,utm_source}')) IN
                          ('facebook', 'fb', 'instagram', 'ig', 'meta', 'facebook_ads', 'instagram_ads', 'an', 'msg')
-                     AND (o.attribution#>>'{first,landed_at}')::timestamptz
-                         >= (o.attribution->>'landed_at')::timestamptz - interval '2160 hours'
-                    THEN o.attribution->'first' ELSE o.attribution END AS a
+                     AND (i.attribution#>>'{first,landed_at}')::timestamptz
+                         >= (i.attribution->>'landed_at')::timestamptz - interval '2160 hours'
+                    THEN i.attribution->'first' ELSE i.attribution END AS a
     ) eff
-    WHERE o.org_id = $1
-      AND  o.status IN ('paid', 'partially_refunded', 'refunded')
-      AND  o.paid_at >= $2 AND o.paid_at < $3
-      AND  NOT o.is_test
-      AND  o.source <> 'complimentary'
 ), ref AS (
     SELECT r.order_id AS oid, r.amount
     FROM   refunds r JOIN o ON o.id = r.order_id
@@ -189,7 +229,7 @@ WITH o AS (
 SELECT lower(btrim(left(COALESCE(o.src, ''), 128))) AS src,
        btrim(left(COALESCE(o.cmp, ''), 128))        AS cmp,
        o.currency,
-       count(*)::bigint,
+       sum(o.n)::bigint,
        COALESCE(sum(o.total - COALESCE(rs.amount, 0)), 0)::bigint
 FROM   o LEFT JOIN refsum rs ON rs.oid = o.id
 GROUP  BY 1, 2, 3
@@ -294,18 +334,22 @@ func Reconcile(rep AdsReport, groups []OrderGroup) AdsReport {
 	acctCur := strings.ToUpper(strings.TrimSpace(rep.AdAccount.Currency))
 	for i := range camps {
 		ours := acc[i].list()
-		var m int64
+		var m, revenue int64
 		differs := false
 		for _, o := range ours {
 			m += o.Orders
+			revenue += o.RevenueMinor
 			if o.Currency != acctCur {
 				differs = true
 			}
 		}
 		n := camps[i].MetaPurchases
 		flags := []string{}
+		// Goods money without an order (a top-up of an earlier ticket order)
+		// is still a sale: it silences the two "nothing sold" flags only.
+		sold := m > 0 || revenue > 0
 		switch {
-		case n > 0 && m == 0:
+		case n > 0 && !sold:
 			flags = append(flags, FlagMetaNoOurs)
 		case n == 0 && m > 0:
 			flags = append(flags, FlagOursNoMeta)
@@ -326,7 +370,7 @@ func Reconcile(rep AdsReport, groups []OrderGroup) AdsReport {
 				flags = append(flags, FlagPurchasesMismatch)
 			}
 		}
-		if camps[i].SpendMinor > 0 && m == 0 {
+		if camps[i].SpendMinor > 0 && !sold {
 			flags = append(flags, FlagSpendNoSales)
 		}
 		if differs {

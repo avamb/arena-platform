@@ -3,6 +3,7 @@ package hsaleschats
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -52,50 +53,53 @@ func errNotFound(w http.ResponseWriter, r *http.Request) {
 }
 
 // deliveryOrder resolves the order and checks that chatID may press its
-// buttons; ok is false when the answer was written.
-func (h *Handler) deliveryOrder(w http.ResponseWriter, r *http.Request, chatID, orderID string) (orgID, id uuid.UUID, ok bool) {
+// buttons; showSource says the chat also hears shop_sale, so its card names
+// the purchase's source. ok is false when the answer was written.
+func (h *Handler) deliveryOrder(w http.ResponseWriter, r *http.Request, chatID, orderID string) (orgID, id uuid.UUID, showSource, ok bool) {
 	id, err := uuid.Parse(strings.TrimSpace(orderID))
 	if err != nil || strings.TrimSpace(chatID) == "" {
 		errNotFound(w, r)
-		return uuid.Nil, uuid.Nil, false
+		return uuid.Nil, uuid.Nil, false, false
 	}
 	ctx := r.Context()
 	err = h.pool.QueryRow(ctx, `SELECT org_id FROM shop_orders WHERE id = $1`, id).Scan(&orgID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		errNotFound(w, r)
-		return uuid.Nil, uuid.Nil, false
+		return uuid.Nil, uuid.Nil, false, false
 	}
 	if err != nil {
 		h.fail(w, r, "read order", err)
-		return uuid.Nil, uuid.Nil, false
+		return uuid.Nil, uuid.Nil, false, false
 	}
-	if _, err := salesnotify.DeliveryChat(ctx, h.pool, chatID, orgID); err != nil {
+	chat, err := salesnotify.DeliveryChat(ctx, h.pool, chatID, orgID)
+	if err != nil {
 		if errors.Is(err, salesnotify.ErrDeliveryGroup) {
 			errNotFound(w, r)
 		} else {
 			h.fail(w, r, "check chat", err)
 		}
-		return uuid.Nil, uuid.Nil, false
+		return uuid.Nil, uuid.Nil, false, false
 	}
 	mode, err := orgmodules.ShopMode(ctx, gen.New(h.pool), orgID, h.now())
 	if err != nil {
 		h.fail(w, r, "shop mode", err)
-		return uuid.Nil, uuid.Nil, false
+		return uuid.Nil, uuid.Nil, false, false
 	}
 	if mode == orgmodules.ModeNone {
 		errNotFound(w, r)
-		return uuid.Nil, uuid.Nil, false
+		return uuid.Nil, uuid.Nil, false, false
 	}
-	return orgID, id, true
+	return orgID, id, slices.Contains(chat.Kinds, salesnotify.KindShopSale), true
 }
 
 // answer renders the card as it is now and writes it with outcome.
-func (h *Handler) answer(w http.ResponseWriter, r *http.Request, orgID, orderID uuid.UUID, outcome string) {
+func (h *Handler) answer(w http.ResponseWriter, r *http.Request, orgID, orderID uuid.UUID, showSource bool, outcome string) {
 	st, err := h.cards.CardState(r.Context(), orgID.String(), orderID.String())
 	if err != nil {
 		h.fail(w, r, "card state", err)
 		return
 	}
+	st.Shop.ShowSource = showSource
 	out := StepAnswer{Outcome: outcome, OrderNumber: st.Shop.Order.Number, Locale: st.Shop.Locale,
 		Card: salesnotify.RenderDeliveryCard(st)}
 	if s := shop.CurrentStep(st.Shop.Order); s != "" {
@@ -136,7 +140,7 @@ func (h *Handler) HandleStep(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadRequest, "sales_chat.invalid_body", "telegram_user_id is required")
 		return
 	}
-	orgID, orderID, ok := h.deliveryOrder(w, r, b.ChatID, b.OrderID)
+	orgID, orderID, showSource, ok := h.deliveryOrder(w, r, b.ChatID, b.OrderID)
 	if !ok {
 		return
 	}
@@ -148,13 +152,13 @@ func (h *Handler) HandleStep(w http.ResponseWriter, r *http.Request) {
 		if e, ok := shop.AsError(err); ok {
 			switch e.Code {
 			case "shop.fulfillment_order_closed":
-				h.answer(w, r, orgID, orderID, OutcomeClosed)
+				h.answer(w, r, orgID, orderID, showSource, OutcomeClosed)
 				return
 			case "shop.fulfillment_invalid_step", "shop.fulfillment_order_unpaid", "shop.fulfillment_order_in_review", "shop.order_not_shippable":
-				h.answer(w, r, orgID, orderID, OutcomeStale)
+				h.answer(w, r, orgID, orderID, showSource, OutcomeStale)
 				return
 			case "shop.refund_in_progress", "shop.partial_refund_review", "shop.shipping_refunded":
-				h.answer(w, r, orgID, orderID, OutcomeRefundHold)
+				h.answer(w, r, orgID, orderID, showSource, OutcomeRefundHold)
 				return
 			}
 			httputil.WriteJSON(w, e.Status, httputil.ErrorEnvelopeWithDetails(e.Code, e.Message, r, e.Details))
@@ -167,7 +171,7 @@ func (h *Handler) HandleStep(w http.ResponseWriter, r *http.Request) {
 	if !res.Changed {
 		outcome = OutcomeUnchanged
 	}
-	h.answer(w, r, orgID, orderID, outcome)
+	h.answer(w, r, orgID, orderID, showSource, outcome)
 }
 
 type cardBody struct {
@@ -185,11 +189,11 @@ func (h *Handler) HandleCard(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &b) {
 		return
 	}
-	orgID, orderID, ok := h.deliveryOrder(w, r, b.ChatID, b.OrderID)
+	orgID, orderID, showSource, ok := h.deliveryOrder(w, r, b.ChatID, b.OrderID)
 	if !ok {
 		return
 	}
-	h.answer(w, r, orgID, orderID, OutcomeUnchanged)
+	h.answer(w, r, orgID, orderID, showSource, OutcomeUnchanged)
 }
 
 type connectBody struct {

@@ -121,6 +121,14 @@ var shopKeys = []string{
 	"salesnotify.shop.failed_body",
 	"salesnotify.shop.ask_tracking",
 	"salesnotify.shop.ask_reason",
+	"salesnotify.shop.source",
+	"salesnotify.shop.source_ad",
+	"salesnotify.shop.source_campaign_name",
+	"salesnotify.shop.source_campaign",
+	"salesnotify.shop.source_ad_name",
+	"salesnotify.shop.source_ad_id",
+	"salesnotify.shop.source_no_labels",
+	"salesnotify.shop.source_unknown",
 }
 
 // botKeys lists every salesnotify.bot.* key: what the sales bot (package

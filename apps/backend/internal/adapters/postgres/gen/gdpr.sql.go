@@ -235,6 +235,13 @@ WHERE lower(email) = (SELECT lower(email) FROM users WHERE id = $1::uuid)
 `
 
 const forgetUserShopOrders = `-- name: ForgetUserShopOrders :execrows
+WITH contexts AS (
+    UPDATE shop_order_buyer_contexts bc SET context = '{}'::jsonb
+    FROM   shop_orders o
+    WHERE  o.id = bc.order_id AND bc.context <> '{}'::jsonb AND o.buyer_email <> ''
+      AND  lower(btrim(o.buyer_email)) = (SELECT lower(btrim(email)) FROM users WHERE id = $1::uuid)
+    RETURNING 1
+)
 UPDATE shop_orders
 SET    buyer_name = '', buyer_email = '', buyer_phone = '',
        ship_name = '', ship_address1 = '', ship_address2 = '', ship_city = '', ship_postal = '',
@@ -252,7 +259,9 @@ WHERE  buyer_email <> ''
 // orders that are over are touched (shipped, cancelled, expired, refunded):
 // one still waiting to be paid or handed over needs its address, and the
 // request is not repeated for it. The order itself, its lines and its money
-// stay (accounting records). Run it BEFORE AnonymizeUser, which replaces the
+// stay (accounting records). The browser context kept for the Meta conversion
+// (IP, User-Agent, cookies) is emptied for ALL their orders, open ones
+// included: no delivery needs it. Run it BEFORE AnonymizeUser, which replaces the
 // address the orders are found by. Returns how many orders were erased.
 func (q *Queries) ForgetUserShopOrders(ctx context.Context, id uuid.UUID) (int64, error) {
 	tag, err := q.db.Exec(ctx, forgetUserShopOrders, id)

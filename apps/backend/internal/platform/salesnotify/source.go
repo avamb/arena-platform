@@ -112,6 +112,30 @@ func metaPlatform(source string) string {
 	}
 }
 
+// sourceWords renders one phrase of a source description; v is its value
+// (platform, name or id), "" for the phrases without one.
+type sourceWords func(key, v string) string
+
+// englishSource is the wording of the ticket sale messages.
+func englishSource(key, v string) string {
+	switch key {
+	case "ad":
+		return v + " ad"
+	case "campaign_name":
+		return "campaign «" + v + "»"
+	case "campaign":
+		return "campaign " + v
+	case "ad_name":
+		return "ad «" + v + "»"
+	case "ad_id":
+		return "ad " + v
+	case "no_labels":
+		return v + ", no ad labels"
+	default:
+		return "direct or unknown"
+	}
+}
+
 // sourceText is the plain (not yet escaped) text after "Source: ". A sales
 // link takes precedence over the labels, as in the session summary.
 func sourceText(s Sale) string {
@@ -121,31 +145,35 @@ func sourceText(s Sale) string {
 		}
 		return "sales link «" + s.SalesLink + "»"
 	}
-	t := touchOf(s.Attribution)
+	return describeTouch(touchOf(s.Attribution), s.AdNames, englishSource)
+}
+
+// describeTouch is the plain text of where a touch came from.
+func describeTouch(t saleTouch, names map[string]string, say sourceWords) string {
 	switch {
 	case t.isAd():
-		out := metaPlatform(t.source) + " ad"
+		out := say("ad", metaPlatform(t.source))
 		campaignID := t.metaCampaignID()
 		if campaignID == "" {
 			campaignID = t.campaignID
 		}
 		switch {
-		case s.AdNames[campaignID] != "":
-			out += " · campaign «" + s.AdNames[campaignID] + "»"
+		case names[campaignID] != "":
+			out += " · " + say("campaign_name", names[campaignID])
 		case t.campaign != "" && !isDigits(t.campaign):
-			out += " · campaign «" + t.campaign + "»"
+			out += " · " + say("campaign_name", t.campaign)
 		case campaignID != "":
-			out += " · campaign " + campaignID
+			out += " · " + say("campaign", campaignID)
 		}
 		switch {
-		case s.AdNames[t.adID] != "":
-			out += " · ad «" + s.AdNames[t.adID] + "»"
+		case names[t.adID] != "":
+			out += " · " + say("ad_name", names[t.adID])
 		case t.adID != "":
-			out += " · ad " + t.adID
+			out += " · " + say("ad_id", t.adID)
 		}
 		return out
 	case metaconnect.IsMetaSource(t.source) && t.campaign == "":
-		return metaPlatform(t.source) + ", no ad labels"
+		return say("no_labels", metaPlatform(t.source))
 	case metaconnect.IsMetaSource(t.source):
 		return metaPlatform(t.source) + " / " + t.campaign
 	case t.source != "" && t.campaign != "":
@@ -153,10 +181,52 @@ func sourceText(s Sale) string {
 	case t.source != "":
 		return t.source
 	case t.campaign != "":
-		return "campaign " + t.campaign
+		return say("campaign", t.campaign)
 	default:
-		return "direct or unknown"
+		return say("unknown", "")
 	}
+}
+
+// metaIDs are the campaign and ad ids of a Meta ad touch whose names can be
+// looked up.
+func (t saleTouch) metaIDs() (campaignID, adID string, ids []string) {
+	if !t.isAd() {
+		return "", "", nil
+	}
+	campaignID = t.metaCampaignID()
+	if isDigits(t.adID) {
+		adID = t.adID
+	}
+	for _, id := range []string{campaignID, adID} {
+		if id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return campaignID, adID, ids
+}
+
+// shopSourceLine is the "Source:" line of a paid shop order in the
+// organization's language, escaped for HTML. "" when the order's labels were
+// not read, and for a subscription charge, which no visit brought.
+func shopSourceLine(s ShopOrder) string {
+	if s.Attribution == nil || s.Order.Origin == "subscription" {
+		return ""
+	}
+	words := func(key, v string) string {
+		return say(s.Locale, "salesnotify.shop.source_"+key, map[string]any{"Name": v})
+	}
+	text := describeTouch(touchOf(*s.Attribution), s.AdNames, words)
+	return say(s.Locale, "salesnotify.shop.source", map[string]any{"Name": esc(text)})
+}
+
+// nameShopAds is nameAds for a shop order that is about to be announced.
+func (d *Dispatcher) nameShopAds(ctx context.Context, so *ShopOrder) {
+	if so.Attribution == nil || so.Order.Origin == "subscription" {
+		return
+	}
+	sale := Sale{OrgID: so.Order.OrgID.String(), Attribution: *so.Attribution, AdNames: so.AdNames}
+	d.nameAds(ctx, &sale)
+	so.AdNames = sale.AdNames
 }
 
 // nameAds fills sale.AdNames for a Meta ad: the stored names first, then one
@@ -166,20 +236,7 @@ func (d *Dispatcher) nameAds(ctx context.Context, sale *Sale) {
 	if sale.HasSalesLink {
 		return
 	}
-	t := touchOf(sale.Attribution)
-	if !t.isAd() {
-		return
-	}
-	campaignID, adID := t.metaCampaignID(), ""
-	if isDigits(t.adID) {
-		adID = t.adID
-	}
-	var ids []string
-	for _, id := range []string{campaignID, adID} {
-		if id != "" {
-			ids = append(ids, id)
-		}
-	}
+	campaignID, adID, ids := touchOf(sale.Attribution).metaIDs()
 	if len(ids) == 0 {
 		return
 	}

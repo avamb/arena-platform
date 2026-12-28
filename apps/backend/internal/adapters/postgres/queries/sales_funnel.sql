@@ -291,6 +291,7 @@ SELECT d.kind, d.provider, d.status, count(*)::bigint
 FROM   conversion_deliveries d
 LEFT JOIN orders o ON o.id = d.order_id
 WHERE  d.org_id = $2
+  AND  d.shop_order_id IS NULL
   AND  d.created_at >= $3::date - 1 AND d.created_at < $4::date + 2
   AND  (d.created_at AT TIME ZONE $5::text)::date BETWEEN $3 AND $4
   AND  ($1::uuid IS NULL

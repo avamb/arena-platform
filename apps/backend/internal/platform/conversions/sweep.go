@@ -32,7 +32,8 @@ const (
 	maxErrLen   = 200
 )
 
-// Dispatcher is the outbox leg. It only queues, and always returns nil.
+// Dispatcher is the outbox leg: a paid ticket order (EventOrderPaid) and a paid
+// merchandise shop order (EventShopOrderPaid). It only queues, and always returns nil.
 type Dispatcher struct {
 	store  Store
 	logger *slog.Logger
@@ -48,7 +49,20 @@ func NewDispatcher(store Store, logger *slog.Logger) *Dispatcher {
 
 // Dispatch implements outbox.Dispatcher.
 func (d *Dispatcher) Dispatch(ctx context.Context, ev outbox.Event) error {
-	if d == nil || d.store == nil || ev.EventType != EventOrderPaid {
+	if d == nil || d.store == nil {
+		return nil
+	}
+	if ev.EventType == EventShopOrderPaid {
+		id, err := uuid.Parse(ev.AggregateID)
+		if err != nil {
+			return nil
+		}
+		if err := d.store.EnqueueShop(ctx, id); err != nil {
+			d.logger.Warn("conversions: could not queue the shop conversion", "shop_order_id", id.String(), "error", scrub(err.Error()))
+		}
+		return nil
+	}
+	if ev.EventType != EventOrderPaid {
 		return nil
 	}
 	raw := ev.AggregateID
@@ -148,16 +162,21 @@ func handle(ctx context.Context, store Store, senders Senders, logger *slog.Logg
 		skip("not_configured")
 		return
 	}
+	sent := func() {
+		if err := store.MarkSent(ctx, d.ID); err != nil {
+			logger.Warn("conversions: sent but could not record it", "delivery_id", d.ID.String(), "error", scrub(err.Error()))
+		}
+	}
+	if d.ShopOrderID != nil {
+		handleShopOrder(ctx, store, senders, logger, d, st, skip, retry, sent)
+		return
+	}
 	if d.OrderID == nil {
 		connErr := func(err error) bool {
 			return d.Provider == "meta" && st.MetaTokenSource == TokenSourceConnection &&
 				reportConnectionError(ctx, store, logger, d, err)
 		}
-		handleSiteEvent(ctx, senders, d, st, skip, retry, connErr, func() {
-			if err := store.MarkSent(ctx, d.ID); err != nil {
-				logger.Warn("conversions: sent but could not record it", "delivery_id", d.ID.String(), "error", scrub(err.Error()))
-			}
-		})
+		handleSiteEvent(ctx, senders, d, st, skip, retry, connErr, sent)
 		return
 	}
 	orderID := *d.OrderID
@@ -226,9 +245,7 @@ func handle(ctx context.Context, store Store, senders Senders, logger *slog.Logg
 		retry(sendErr.Error(), permanent)
 		return
 	}
-	if err := store.MarkSent(ctx, d.ID); err != nil {
-		logger.Warn("conversions: sent but could not record it", "delivery_id", d.ID.String(), "error", scrub(err.Error()))
-	}
+	sent()
 }
 
 // ConnectionReporter is the optional part of a Store that tells the

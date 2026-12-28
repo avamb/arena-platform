@@ -80,6 +80,13 @@ type CheckoutInput struct {
 	// labels and ad ids of the visit), nil for none. It is cleaned by
 	// CleanAttribution and never refuses the order.
 	Attribution json.RawMessage
+	// BuyerContext is the browser context of the buyer (fbp, fbc, page URL, IP,
+	// User-Agent) as conversions.CleanBuyerContext made it, nil for none. It is
+	// kept beside the order for the Meta conversion, is personal data and is
+	// never logged. TrackingConsent is the buyer's explicit answer to tracking,
+	// nil when the storefront sent none.
+	BuyerContext    []byte
+	TrackingConsent *bool
 	// Now is the clock (tests); zero means time.Now().
 	Now   time.Time
 	topUp *ticketTopUp
@@ -550,6 +557,9 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 				return err
 			}
 		}
+		if in.topUp == nil {
+			s.storeBuyerContextTx(ctx, tx, o.ID, in)
+		}
 		placed = PlacedOrder{Order: o, Items: lines}
 		if total == 0 {
 			paid, err := s.markPaidTx(ctx, tx, q, o, map[string]any{"free_order": true})
@@ -620,6 +630,24 @@ func (s *Service) resolveCustomerTx(ctx context.Context, tx pgx.Tx, in CheckoutI
 		return nil
 	}
 	return &id
+}
+
+// storeBuyerContextTx keeps the buyer's browser context beside the order,
+// inside a SAVEPOINT of the checkout transaction: a failure is logged (never
+// with the context) and discarded, a purchase does not fail over tracking.
+func (s *Service) storeBuyerContextTx(ctx context.Context, tx pgx.Tx, orderID uuid.UUID, in CheckoutInput) {
+	if len(in.BuyerContext) == 0 {
+		return
+	}
+	err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+		_, err := sp.Exec(ctx, `
+			INSERT INTO shop_order_buyer_contexts (order_id, context, tracking_consent)
+			VALUES ($1, $2::jsonb, $3)`, orderID, string(in.BuyerContext), in.TrackingConsent)
+		return err
+	})
+	if err != nil {
+		s.logger.Warn("shop: buyer context not stored (non-fatal)", "order_id", orderID.String(), "error", err.Error())
+	}
 }
 
 // HostedPayment is what the provider answered for an order's hosted page.
