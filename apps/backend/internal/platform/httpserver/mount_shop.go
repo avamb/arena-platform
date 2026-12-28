@@ -120,6 +120,8 @@ func (s *Server) shopHandler() *hshop.Handler {
 	}
 	if s.pgxPool != nil {
 		opts.WhiteLabel = whitelabel.New(gen.New(s.pgxPool))
+		opts.FunnelQueries = gen.New(s.pgxPool)
+		opts.FunnelDedupe = &s.shopFunnelDedupe
 	}
 	if starter := s.hostedPaymentStarter(); starter != nil {
 		opts.Payments = starter
@@ -127,6 +129,7 @@ func (s *Server) shopHandler() *hshop.Handler {
 	if s.publicFeedRL != nil {
 		opts.IPLimit = s.publicFeedRL.CheckIP
 		opts.TokenLimit = s.publicFeedRL.CheckCheckoutToken
+		opts.TrackLimit = s.publicFeedRL.CheckPageTrack
 	}
 	if s.cfg != nil {
 		opts.TrustedProxies = s.cfg.TrustedProxyCount
@@ -184,6 +187,7 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 	r.Get("/public/shop/{org_slug}/pages/{slug}", h.HandlePublicPage)
 	r.Get("/public/shop/{org_slug}/sales/{page_slug}", h.HandlePublicSale)
 	r.Post("/public/shop/{org_slug}/checkout", h.HandlePublicCheckout)
+	r.Post("/public/shop/{org_slug}/funnel", h.HandlePublicFunnel)
 	// Subscription, the buyer's side (spec 73 §8.2).
 	r.Get("/public/shop/{org_slug}/subscription-plans/{plan_slug}", h.HandlePublicSubscriptionPlan)
 	r.Post("/public/shop/{org_slug}/subscriptions", h.HandlePublicSubscribe)

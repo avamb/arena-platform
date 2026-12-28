@@ -3,6 +3,7 @@
 //
 //	GET /v1/organizations/{org_id}/events/{event_id}/funnel?from=&to=&session_id=   (report.read)
 //	GET /v1/organizations/{org_id}/funnel?from=&to=                                  (report.read)
+//	GET /v1/organizations/{org_id}/shop/funnel?from=&to=                             (shop.read, shop.go)
 //
 // The second route is the same funnel of the whole organization (UTC days, no
 // session picker).
@@ -147,6 +148,17 @@ type TrafficSummary struct {
 	AdViews            int64 `json:"ad_views"`
 	OtherViews         int64 `json:"other_views"`
 	MetaUnlabeledViews int64 `json:"meta_unlabeled_views"`
+}
+
+func (t *TrafficSummary) add(kind string, views int64) {
+	switch kind {
+	case TrafficAd:
+		t.AdViews += views
+	case TrafficMetaUnlabeled:
+		t.MetaUnlabeledViews += views
+	default:
+		t.OtherViews += views
+	}
 }
 
 // Traffic kinds of a Source.
@@ -497,23 +509,7 @@ func Build(in Input) Response {
 		out.SessionID = &s
 	}
 
-	keys := make([][2]string, 0, len(bySource))
-	for k := range bySource {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(a, b int) bool {
-		ca, cb := bySource[keys[a]], bySource[keys[b]]
-		for _, i := range []int{iView, iCheckout, iPaid} {
-			if ca.n[i] != cb.n[i] {
-				return ca.n[i] > cb.n[i]
-			}
-		}
-		if keys[a][0] != keys[b][0] {
-			return keys[a][0] < keys[b][0]
-		}
-		return keys[a][1] < keys[b][1]
-	})
-	for _, k := range keys {
+	for _, k := range sortedSources(bySource, iView, iCheckout, iPaid) {
 		if len(out.Sources) == maxSources {
 			break
 		}
@@ -529,14 +525,7 @@ func Build(in Input) Response {
 			continue
 		}
 		v := *so.Steps[0].Count
-		switch so.TrafficKind {
-		case TrafficAd:
-			out.TrafficSummary.AdViews += v
-		case TrafficMetaUnlabeled:
-			out.TrafficSummary.MetaUnlabeledViews += v
-		default:
-			out.TrafficSummary.OtherViews += v
-		}
+		out.TrafficSummary.add(so.TrafficKind, v)
 	}
 
 	sort.SliceStable(linkOrder, func(a, b int) bool {
@@ -579,11 +568,41 @@ func Build(in Input) Response {
 // steps that carry no session (view, tickets_click) cannot be read, so their
 // count is nil and the step after them has no share.
 func buildSteps(c counts, sessionFiltered bool) []Step {
-	steps := make([]Step, len(salesfunnel.Steps))
-	for i, name := range salesfunnel.Steps {
+	return foldSteps(salesfunnel.Steps, c, func(name string) bool {
+		return sessionFiltered && (name == salesfunnel.StepView || name == salesfunnel.StepTicketsClick)
+	})
+}
+
+// sortedSources lists the utm pairs, the biggest first by the given steps in
+// turn, then by name.
+func sortedSources(bySource map[[2]string]*counts, by ...int) [][2]string {
+	keys := make([][2]string, 0, len(bySource))
+	for k := range bySource {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(a, b int) bool {
+		ca, cb := bySource[keys[a]], bySource[keys[b]]
+		for _, i := range by {
+			if ca.n[i] != cb.n[i] {
+				return ca.n[i] > cb.n[i]
+			}
+		}
+		if keys[a][0] != keys[b][0] {
+			return keys[a][0] < keys[b][0]
+		}
+		return keys[a][1] < keys[b][1]
+	})
+	return keys
+}
+
+// foldSteps turns the counts into the named steps (at most nSteps). A step that
+// is unknown has a nil count, and the step after it has no share.
+func foldSteps(names []string, c counts, unknown func(step string) bool) []Step {
+	steps := make([]Step, len(names))
+	for i, name := range names {
 		n := c.n[i]
 		st := Step{Step: name, SuspectCount: c.suspect[i]}
-		if sessionFiltered && (name == salesfunnel.StepView || name == salesfunnel.StepTicketsClick) {
+		if unknown(name) {
 			steps[i] = st
 			continue
 		}

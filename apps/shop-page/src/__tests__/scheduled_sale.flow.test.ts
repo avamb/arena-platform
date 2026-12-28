@@ -26,7 +26,10 @@ it('updates the displayed price when a scheduled sale starts without a countdown
       pages: [],
     }), { headers: { 'Content-Type': 'application/json' } }));
   });
-  vi.stubGlobal('fetch', fetchCatalog);
+  // The funnel's counter is not a catalog read.
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).endsWith('/funnel') ? Promise.resolve(new Response(null, { status: 204 })) : fetchCatalog(input, init),
+  );
 
   const price = () => document.querySelector('#MainContent .price__regular .price-item--regular')?.textContent;
   await import('../main');

@@ -37,6 +37,8 @@ const json = (status: number, body: unknown): Response => new Response(JSON.stri
 
 function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input);
+  // The funnel's counter (funnel.flow.test.ts) is not among the requests these tests count.
+  if (url.endsWith('/funnel')) return Promise.resolve(new Response(null, { status: 204 }));
   const method = init?.method ?? 'GET';
   calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
   if (method === 'POST' && url.endsWith('/checkout')) return Promise.resolve(json(createReply.status, createReply.body));

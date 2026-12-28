@@ -100,6 +100,7 @@ export type ScreenId =
   | "entrance"
   | "shop"
   | "shopSales"
+  | "shopFunnel"
   | ShopPageHelp
   | "adsOverview"
   | "adsMeta"
@@ -123,6 +124,7 @@ type ShopPageHelp = "shopSubscribers" | "shopSubscription" | "shopSubscriptionPl
 /** Screens inside the shop that explain themselves with one line of their own: its name and what it does. */
 const SHOP_PAGES: Partial<Record<ScreenId, { title: MessageKey; text: MessageKey }>> = {
   shopSales: { title: "shop.sale.title", text: "shop.sale.help" },
+  shopFunnel: { title: "shop.funnel.title", text: "shop.funnel.help" },
   shopSubscribers: { title: "sub.nav.subscribers", text: "sub.help.subscribers" },
   shopSubscription: { title: "sub.card.heading", text: "sub.help.card" },
   shopSubscriptionPlans: { title: "sub.nav.plans", text: "sub.help.plans" },
@@ -141,6 +143,7 @@ const SCREENS: Record<Exclude<ScreenId, "event">, ScreenDef> = {
   entrance: { primary: "nav-scanner", items: ["nav-scanner", "nav-guest-list"] },
   shop: { primary: "nav-shop", items: ["nav-shop"] },
   shopSales: { primary: "nav-shop", items: ["nav-shop"] },
+  shopFunnel: { primary: "nav-shop", items: ["nav-shop"] },
   shopSubscribers: { primary: "nav-shop", items: ["nav-shop"] },
   shopSubscription: { primary: "nav-shop", items: ["nav-shop"] },
   shopSubscriptionPlans: { primary: "nav-shop", items: ["nav-shop"] },

@@ -60,7 +60,8 @@ import {
 import { captchaToken, mountCaptcha, resetCaptcha, unmountCaptcha } from './lib/captcha';
 import { countdownLabel } from './lib/countdown';
 import { checkoutErrorMessage, isNotFound, isTransient } from './lib/errors';
-import { captureAttribution, readAttribution } from './lib/attribution';
+import { reportStep } from './lib/funnel';
+import { captureAttribution, funnelLabels, readAttribution, type Attribution, type FunnelLabels } from './lib/attribution';
 import { capturePromo, forgetPromo, previewDiscountPct, referralDiscountMinor, storedPromo, type ReferralShare } from './lib/referral';
 import { MSG, REF, SUB, T } from './lib/i18n';
 import { isShopHost } from './lib/links';
@@ -512,6 +513,26 @@ function draw(kind: Route['kind'], ctx: Ctx, main: string, title: string, descri
   fitLoadedImages();
   mountCheckoutCaptcha();
   pixelPage(kind, ctx);
+  funnelPage(kind, ctx);
+}
+
+/** The labels of this address, kept in memory for a browser whose storage is closed. */
+let landing: Attribution | null = null;
+
+function stepLabels(): FunnelLabels {
+  return funnelLabels(readAttribution() ?? landing);
+}
+
+/** The funnel's view steps. Private and after-payment pages are never counted. */
+function funnelPage(kind: Route['kind'], ctx: Ctx): void {
+  if (kind === 'subscription' || kind === 'subscribe_result' || kind === 'status' || kind === 'checkout_result') return;
+  const labels = stepLabels();
+  reportStep(ctx.org, 'shop_view', labels);
+  if (kind === 'product' && viewedProduct) {
+    reportStep(ctx.org, 'product_view', labels, viewedProduct.slug);
+  } else if (kind === 'checkout' && resolveLines(ctx.cart, ctx.shop.products).length) {
+    reportStep(ctx.org, 'checkout_open', labels);
+  }
 }
 
 /** The pixel's view events, once per address: a redraw of the same page sends nothing. */
@@ -814,6 +835,7 @@ function addToCart(variantId: string, qty: number, limitNote?: string): boolean 
   if (!hit || !hit.variant.available) return false;
   commitCart(addItem(s.cart, variantId, qty, variantLimit(hit.variant, s.shop.settings.max_line_qty)));
   trackEvent('AddToCart', pixelParams([{ id: hit.product.slug, qty, unitMinor: hit.variant.price_minor }], s.shop.settings.currency));
+  reportStep(s.org, 'add_to_cart', stepLabels(), hit.product.slug);
   syncInCart(variantId);
   openNotification(variantId, limitNote);
   return true;
@@ -913,6 +935,7 @@ function onClick(e: MouseEvent): void {
       const qtyInput = form.elements.namedItem('quantity') as HTMLInputElement | null;
       const qty = Math.max(1, parseInt(qtyInput?.value ?? '1', 10) || 1);
       commitCart(addItem(state.cart, id, qty, variantLimitById(state.shop.products, id, state.shop.settings.max_line_qty)));
+      if (viewedProduct) reportStep(state.org, 'add_to_cart', stepLabels(), viewedProduct.slug);
       void navigate(buildHref(state.base, '/checkout'));
     }
     return;
@@ -1316,7 +1339,7 @@ async function submitCheckout(form: HTMLFormElement): Promise<void> {
       captcha || undefined,
     );
     req.expected_subtotal_minor = subtotalMinor(lines);
-    const attribution = readAttribution();
+    const attribution = readAttribution() ?? landing;
     if (attribution) req.attribution = attribution;
     // The checkout page's own address, built here rather than read from the address bar.
     const context = buyerContext(location.origin + buildHref(s.base, '/checkout'));
@@ -1478,7 +1501,7 @@ async function boot(): Promise<void> {
     state = { org, base: loc.base, shop, cart: withTitles(cart.items, shop.products) };
     // A friend's link carries `?promo=CODE`: remember it for the checkout of this tab.
     capturePromo(org, location.search);
-    captureAttribution(location.search);
+    landing = captureAttribution(location.search);
     saveCart(org, state.cart);
     cartNotices.push(...cart.notes);
     initPixel(EINAT_THEME.metaPixelId, location.hostname, EINAT_THEME.domains);

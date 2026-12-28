@@ -153,6 +153,7 @@ var flatRouteFamilies = []flatFamily{
 	{"GET", "/v1/public/shop/{org_slug}/pages/{slug}", flatPublic, "public storefront of an organization slug or host, or the order token in the URL; reads only active catalog rows (hshop)"},
 	{"GET", "/v1/public/shop/{org_slug}/sales/{page_slug}", flatPublic, "public sale page resolved within the open storefront organization; only published or stopped sales and active products (hshop)"},
 	{"POST", "/v1/public/shop/{org_slug}/checkout", flatPublic, "public storefront of an organization slug or host, or the order token in the URL; reads only active catalog rows (hshop)"},
+	{"POST", "/v1/public/shop/{org_slug}/funnel", flatPublic, "public storefront of an organization slug; writes one anonymous counter of that open shop, answers nothing about it (hshop)"},
 	{"GET", "/v1/public/shop/{org_slug}/subscription-plans/{plan_slug}", flatPublic, "public storefront: published plan of the organization slug; no login by design; 501 stub until spec 73 S6b"},
 	{"POST", "/v1/public/shop/{org_slug}/subscriptions", flatPublic, "public storefront: creates a subscription of the slug's organization only (captcha, Idempotency-Key); no login by design; 501 stub until spec 73 S6b"},
 	{"POST", "/v1/public/shop/{org_slug}/subscriptions/link", flatPublic, "always 202, the letter goes to the typed address for the slug's organization; no login by design; 501 stub until spec 73 S6b"},

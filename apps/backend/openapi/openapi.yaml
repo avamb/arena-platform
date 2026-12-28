@@ -14216,6 +14216,174 @@ components:
             - $ref: "#/components/schemas/SalesFunnelGateway"
             - type: "null"
 
+    ShopFunnelRequest:
+      type: object
+      required: [step]
+      description: |
+        Body of POST /v1/public/shop/{org_slug}/funnel, the storefront's funnel
+        beacon. At most 2 KiB. Unknown fields are ignored.
+      properties:
+        step:
+          type: string
+          description: "What the visitor did: `shop_view` (opened the shop), `product_view` (opened a product), `add_to_cart` (put a product in the cart) or `checkout_open` (opened the checkout). Any other value is not counted."
+          example: "product_view"
+        product_slug:
+          type: string
+          description: Slug of the product, for `product_view` (required, without it nothing is counted) and `add_to_cart`. Ignored for the other steps.
+        utm_source:
+          type: string
+          description: The visit's `utm_source`. A value with characters outside `A-Z a-z 0-9 . _ ~ -` is counted as empty.
+        utm_campaign:
+          type: string
+          description: The visit's `utm_campaign`, cleaned like `utm_source`.
+
+    ShopFunnelStep:
+      type: object
+      required: [step, count, suspect_count, share_of_previous]
+      description: One step of the shop's sales funnel.
+      properties:
+        step:
+          type: string
+          description: |
+            One of seven values, in funnel order: `shop_view`, `product_view`,
+            `add_to_cart`, `checkout_open`, `order_created`, `payment_open`,
+            `paid`. The storefront's beacon counts the first four; the last
+            three are counted from the shop's orders.
+        count:
+          type: [integer, "null"]
+          format: int64
+          description: |
+            People who reached the step. A browser step counts a visitor once a
+            day for the same utm pair; an order step counts buyers (the customer or the
+            order's e-mail, per day), not attempts. Null for the four browser
+            steps when the window has no browser figures: show "no data" then,
+            not 0. Probable bots are not in it.
+        suspect_count:
+          type: integer
+          format: int64
+          description: Hits of the beacon counted apart because the browser looked like a bot. Always 0 for the steps counted from the orders.
+        share_of_previous:
+          type: [number, "null"]
+          format: double
+          description: The count divided by the previous step's count, 0 to 1 and sometimes above 1 (the browser counters are a guide). Null for the first step, when either count is unknown or the previous one is 0, and for `order_created` when the window starts on or before `browser_since` (the browser steps then cover less time than the orders).
+
+    ShopFunnelSource:
+      type: object
+      required: [utm_source, utm_campaign, utm_campaign_name, traffic_kind, steps, paid_orders, revenue]
+      description: |
+        The shop's funnel of one source, the pair of `utm_source` and
+        `utm_campaign` the visit carried. The order steps take the pair from the
+        order's attribution. Visits without utm are the pair of two empty strings.
+      properties:
+        utm_source:
+          type: string
+          description: The cleaned `utm_source`, empty when none.
+        utm_campaign:
+          type: string
+          description: The cleaned `utm_campaign`, empty when none.
+        utm_campaign_name:
+          type: [string, "null"]
+          description: The Meta campaign name, set when `utm_campaign` is a campaign id whose name the organization's Meta connection has read. Null otherwise; show the id then.
+        traffic_kind:
+          type: string
+          description: "How the visit got here: `ad` (a Meta source with a numeric campaign id), `meta_unlabeled` (a Meta source with no campaign) or `other`."
+        steps:
+          type: array
+          description: The seven steps, in funnel order.
+          items:
+            $ref: "#/components/schemas/ShopFunnelStep"
+        paid_orders:
+          type: integer
+          format: int64
+          description: Paid orders of this source. The step `paid` counts buyers, so it may be smaller.
+        revenue:
+          type: array
+          description: The total of the paid orders of this source minus what was refunded, per currency. A currency whose net is 0 is left out.
+          items:
+            $ref: "#/components/schemas/SalesFunnelMoney"
+
+    ShopFunnelProduct:
+      type: object
+      required: [product_id, slug, title, product_view, add_to_cart, paid]
+      description: What one product of the shop did in the window.
+      properties:
+        product_id:
+          type: string
+          format: uuid
+          description: The product.
+        slug:
+          type: string
+          description: The product's slug.
+        title:
+          type: string
+          description: The product's title. A deleted product keeps it.
+        product_view:
+          type: [integer, "null"]
+          format: int64
+          description: Visitors who opened the product, each once a day for the same utm pair. Null when the window has no browser figures.
+        add_to_cart:
+          type: [integer, "null"]
+          format: int64
+          description: Visitors who put the product in the cart, each once a day for the same utm pair. Null when the window has no browser figures.
+        paid:
+          type: integer
+          format: int64
+          description: Paid orders that contain the product, in any variant.
+
+    ShopFunnelResponse:
+      type: object
+      required: [from, to, timezone, browser_since, steps, paid_orders, revenue, sources, traffic_summary, products]
+      description: |
+        The sales funnel of an organization's shop for a window of days:
+        shop_view, product_view, add_to_cart, checkout_open, order_created,
+        payment_open, paid. The browser steps come from the storefront's
+        anonymous beacon, the order steps from the orders placed on the
+        storefront (goods sold with tickets, subscription charges and imported
+        orders are not in it). An order belongs to the day it was placed. A guide
+        for the organizer, not proof for an advertising account.
+      properties:
+        from:
+          type: string
+          description: First day of the window, `YYYY-MM-DD`.
+        to:
+          type: string
+          description: Last day of the window (inclusive), `YYYY-MM-DD`.
+        timezone:
+          type: string
+          description: IANA zone of the shop that decides which day a step belongs to, `UTC` when the shop has none.
+        browser_since:
+          type: [string, "null"]
+          description: The first day, `YYYY-MM-DD`, the shop has any browser counter; null when it never had one. When it is null or after `to`, every browser figure in the answer is null.
+        steps:
+          type: array
+          description: The seven steps, in funnel order.
+          items:
+            $ref: "#/components/schemas/ShopFunnelStep"
+        paid_orders:
+          type: integer
+          format: int64
+          description: Paid orders of the window. The step `paid` counts buyers, so it may be smaller.
+        revenue:
+          type: array
+          description: The total of the paid orders minus what was refunded, per currency. A currency whose net is 0 is left out.
+          items:
+            $ref: "#/components/schemas/SalesFunnelMoney"
+        sources:
+          type: array
+          description: The funnel by utm pair, the biggest first, at most 50.
+          items:
+            $ref: "#/components/schemas/ShopFunnelSource"
+        traffic_summary:
+          description: The step `shop_view` summed by traffic kind over every source, also those past the list's limit; null when the window has no browser figures.
+          oneOf:
+            - $ref: "#/components/schemas/SalesFunnelTrafficSummary"
+            - type: "null"
+        products:
+          type: array
+          description: The products viewed, put in a cart or bought in the window, the most viewed first, at most 50.
+          items:
+            $ref: "#/components/schemas/ShopFunnelProduct"
+
     HostedPageResponse:
       type: object
       required: [org, event, feed_token, default_locale, materials]
@@ -92424,6 +92592,93 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/funnel:
+    get:
+      operationId: getShopFunnel
+      summary: Sales funnel of the shop
+      description: |
+        How far the visitors of the storefront got, in seven steps from opening
+        the shop to a paid order, with the paid orders, the revenue per currency,
+        the utm sources and the products. By default the window is the last 30
+        days ending today; `from` and `to` (`YYYY-MM-DD`, inclusive, at most 366
+        days) set it, and the days are counted in the shop's time zone.
+
+        The browser steps exist only since `browser_since`. For an earlier window
+        they are null ("no data"), never 0.
+
+        Requires JWT or API key + the `shop.read` permission and membership of the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUID of the organization.
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          required: false
+          description: First day, `YYYY-MM-DD`, in the shop's zone. Default 29 days before `to`.
+          schema:
+            type: string
+        - name: to
+          in: query
+          required: false
+          description: Last day (inclusive), `YYYY-MM-DD`, in the shop's zone. Default today.
+          schema:
+            type: string
+        - name: refresh_names
+          in: query
+          required: false
+          description: Send `1` to read the Meta campaign names again now, as in `GET /v1/organizations/{org_id}/funnel` (at most once a minute per organization, shared with that route).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The funnel of the window.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopFunnelResponse"
+        "400":
+          description: The window is wrong (`funnel.invalid_date`, `funnel.invalid_range`, `funnel.range_too_long`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid JWT or API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks the `shop.read` permission or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The shop module is not connected to the organization today (`shop.module_not_enabled`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error (`funnel.failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is unavailable (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /v1/organizations/{org_id}/shop/orders/counts:
     get:
       operationId: getShopOrderCounts
@@ -93697,6 +93952,67 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "503":
           description: The database is unavailable (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/{org_slug}/funnel:
+    post:
+      operationId: postPublicShopFunnel
+      summary: Count a step of the shop's sales funnel
+      description: |
+        The storefront's funnel beacon. No login, no cookie, nothing kept on the
+        device. One call adds one hit to the counters of the shop: the day (in
+        the shop's zone, else UTC), the step, the product and the two cleaned utm
+        values. The visitor's IP address, User-Agent, country and time of day are
+        never stored and never logged; an obvious bot is counted apart. The same
+        visitor's identical step in one day is counted once: the filter is a
+        salted hash kept in the memory of the server until the end of the UTC
+        day. A `product_view` or `add_to_cart` counts the step once a day for a
+        visitor, whatever product it was, and the product's own counter once a
+        day per product.
+
+        An unknown step or product, an unknown or closed shop and a
+        `product_view` without `product_slug` are answered 204 like a counted
+        step and are not counted. One shop keeps at most 200 different utm pairs
+        a day; more are counted without utm.
+
+        Rate limited by the shop (`PUBLIC_PAGE_TRACK_EVENT_RATE_LIMIT`) and by
+        client IP (`PUBLIC_PAGE_TRACK_IP_RATE_LIMIT`) before any database read.
+        The order steps are not sent here;
+        `GET /v1/organizations/{org_id}/shop/funnel` counts them from the orders.
+      tags: [v1]
+      security: []
+      parameters:
+        - name: org_slug
+          in: path
+          required: true
+          description: Slug of the organization that owns the shop.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopFunnelRequest"
+      responses:
+        "204":
+          description: Counted, or deliberately not counted (a duplicate, an unknown step, shop or product). The answer does not tell which.
+        "400":
+          description: The body is not readable JSON or is over 2 KiB (`shop_funnel.invalid_body`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limited (`shop_funnel.rate_limited`); `Retry-After` says when to try again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The hit could not be counted right now (`shop_funnel.unavailable`). Never 502, which Cloudflare would replace.
           content:
             application/json:
               schema:
