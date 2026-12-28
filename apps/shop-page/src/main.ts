@@ -828,14 +828,22 @@ function closeNotification(): void {
   document.getElementById('cart-notification')?.classList.remove('active');
 }
 
+/** Tells the Meta pixel and the shop funnel about a product put in the cart: both "add to cart" and "buy now" do it. */
+function reportCartAdd(variantId: string, qty: number): void {
+  const s = state as State;
+  const hit = resolveLines([{ variant_id: variantId, qty: 1 }], s.shop.products)[0];
+  if (!hit) return;
+  trackEvent('AddToCart', pixelParams([{ id: hit.product.slug, qty, unitMinor: hit.variant.price_minor }], s.shop.settings.currency));
+  reportStep(s.org, 'add_to_cart', stepLabels(), hit.product.slug);
+}
+
 /** False when the line is gone or sold out. `limitNote` is shown in the notification when the shop's per-line limit cut the order. */
 function addToCart(variantId: string, qty: number, limitNote?: string): boolean {
   const s = state as State;
   const hit = resolveLines([{ variant_id: variantId, qty: 1 }], s.shop.products)[0];
   if (!hit || !hit.variant.available) return false;
   commitCart(addItem(s.cart, variantId, qty, variantLimit(hit.variant, s.shop.settings.max_line_qty)));
-  trackEvent('AddToCart', pixelParams([{ id: hit.product.slug, qty, unitMinor: hit.variant.price_minor }], s.shop.settings.currency));
-  reportStep(s.org, 'add_to_cart', stepLabels(), hit.product.slug);
+  reportCartAdd(variantId, qty);
   syncInCart(variantId);
   openNotification(variantId, limitNote);
   return true;
@@ -935,7 +943,7 @@ function onClick(e: MouseEvent): void {
       const qtyInput = form.elements.namedItem('quantity') as HTMLInputElement | null;
       const qty = Math.max(1, parseInt(qtyInput?.value ?? '1', 10) || 1);
       commitCart(addItem(state.cart, id, qty, variantLimitById(state.shop.products, id, state.shop.settings.max_line_qty)));
-      if (viewedProduct) reportStep(state.org, 'add_to_cart', stepLabels(), viewedProduct.slug);
+      reportCartAdd(id, qty);
       void navigate(buildHref(state.base, '/checkout'));
     }
     return;
