@@ -491,3 +491,27 @@ other = "Nastavení se nepodařilo ověřit."
 ["bot.scan.privacy_retry"]
 other = "Zkusit znovu"
 
+
+["salesnotify.shop.source"]
+other = "📣 Zdroj: {{.Name}}"
+
+["salesnotify.shop.source_ad"]
+other = "reklama na {{.Name}}"
+
+["salesnotify.shop.source_campaign_name"]
+other = "kampaň «{{.Name}}»"
+
+["salesnotify.shop.source_campaign"]
+other = "kampaň {{.Name}}"
+
+["salesnotify.shop.source_ad_name"]
+other = "inzerát «{{.Name}}»"
+
+["salesnotify.shop.source_ad_id"]
+other = "inzerát {{.Name}}"
+
+["salesnotify.shop.source_no_labels"]
+other = "{{.Name}}, bez štítků reklamy"
+
+["salesnotify.shop.source_unknown"]
+other = "přímý přístup nebo neznámý"

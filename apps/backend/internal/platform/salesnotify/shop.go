@@ -18,7 +18,9 @@ package salesnotify
 //   - shop_sale, the SALES chat: the fact only (number, amount, goods), never
 //     a name, a phone, an e-mail or an address.
 //
-// A chat with both kinds gets the card alone. Nothing goes out for an
+// A chat with both kinds gets the card alone. Where the purchase came from
+// ("Source:") is printed on the fact, and on the card only in a chat that
+// also hears shop_sale. Nothing goes out for an
 // organization whose shop mode is none (orgmodules.ShopMode).
 //
 // Each announcement is claimed once in sales_notification_deliveries, the card
@@ -29,6 +31,7 @@ package salesnotify
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -39,6 +42,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/attribution"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/orgmodules"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/outbox"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
@@ -72,6 +76,14 @@ type ShopOrder struct {
 	PickupEvent string
 	PickupStart time.Time
 	PickupZone  string
+	// Attribution is what the storefront recorded about the visit (nil when
+	// it was not read: then no "Source:" line is printed); AdNames are the
+	// Meta campaign and ad names behind its ids, as far as known.
+	Attribution *attribution.Attribution
+	AdNames     map[string]string
+	// ShowSource puts the "Source:" line on the courier form: only for a chat
+	// that also hears shop_sale. The sales fact always carries it.
+	ShowSource bool
 }
 
 // shopMoney is an amount in the message's language: "450,00 ₪" in ru.
@@ -164,6 +176,11 @@ func FormatShopOrderPaid(s ShopOrder) string {
 	if note := strings.TrimSpace(o.DeliveryNote); note != "" {
 		fmt.Fprintf(&tail, "\n%s\n", say(loc, "salesnotify.shop.note", map[string]any{"Note": esc(clip(note, 600))}))
 	}
+	if s.ShowSource {
+		if line := shopSourceLine(s); line != "" {
+			fmt.Fprintf(&tail, "\n%s\n", line)
+		}
+	}
 	used := utf8.RuneCountInString(b.String()) + utf8.RuneCountInString(tail.String())
 	for i, it := range s.Items {
 		line := say(loc, "salesnotify.shop.item_line", map[string]any{
@@ -217,10 +234,14 @@ func FormatShopSale(s ShopOrder) string {
 	fmt.Fprintf(&b, "%s\n", say(loc, "salesnotify.shop.sale_title", map[string]any{"Org": esc(s.OrgName)}))
 	fmt.Fprintf(&b, "%s · %s", say(loc, "salesnotify.shop.order_number", map[string]any{"Number": o.Number}),
 		say(loc, "salesnotify.shop.total", map[string]any{"Amount": shopMoney(o.Total, o.Currency, loc)}))
+	source := shopSourceLine(s)
 	if len(s.Items) > 0 {
 		head := say(loc, "salesnotify.shop.sale_items", map[string]any{"Count": len(s.Items), "List": ""})
-		lines := shopItemLines(loc, s.Items, utf8.RuneCountInString(b.String())+utf8.RuneCountInString(head))
+		lines := shopItemLines(loc, s.Items, utf8.RuneCountInString(b.String())+utf8.RuneCountInString(head)+utf8.RuneCountInString(source))
 		fmt.Fprintf(&b, "\n%s", say(loc, "salesnotify.shop.sale_items", map[string]any{"Count": len(s.Items), "List": strings.Join(lines, ", ")}))
+	}
+	if source != "" {
+		b.WriteString("\n" + source)
 	}
 	return b.String()
 }
@@ -478,11 +499,23 @@ func (d *Dispatcher) handleShop(ctx context.Context, ev outbox.Event) {
 	// a courier's and a sales desk's, and "create your events from Telegram"
 	// is noise there. Ticket sales keep it (compose).
 	if trigger == TriggerShopOrderPaid {
-		if len(sale) > 0 {
-			d.announce(ctx, sale, saleKey, FormatShopSale(order))
-		}
+		// Names are looked up only for a message that is really going out.
+		d.announceEach(ctx, sale, saleKey, func() func(Subscription) string {
+			d.nameShopAds(ctx, &order)
+			text := FormatShopSale(order)
+			return func(Subscription) string { return text }
+		})
 		if len(delivery) > 0 && !d.announceCards(ctx, delivery, fullKey, orgID, id) {
-			d.announce(ctx, delivery, fullKey, FormatShopOrderPaid(order))
+			d.announceEach(ctx, delivery, fullKey, func() func(Subscription) string {
+				if anyHearsShopSale(delivery) {
+					d.nameShopAds(ctx, &order)
+				}
+				return func(sub Subscription) string {
+					so := order
+					so.ShowSource = sub.Hears(KindShopSale)
+					return FormatShopOrderPaid(so)
+				}
+			})
 		}
 		return
 	}
@@ -499,6 +532,13 @@ func (d *Dispatcher) handleShop(ctx context.Context, ev outbox.Event) {
 
 // announce claims key once and sends text to every target.
 func (d *Dispatcher) announce(ctx context.Context, targets []Subscription, key, text string) {
+	d.announceEach(ctx, targets, key, func() func(Subscription) string {
+		return func(Subscription) string { return text }
+	})
+}
+
+// announceEach is announce with a text per chat, built only after the claim.
+func (d *Dispatcher) announceEach(ctx context.Context, targets []Subscription, key string, build func() func(Subscription) string) {
 	if len(targets) == 0 {
 		return
 	}
@@ -510,9 +550,20 @@ func (d *Dispatcher) announce(ctx context.Context, targets []Subscription, key, 
 	if !first {
 		return // an outbox retry
 	}
+	text := build()
 	for _, sub := range targets {
-		_ = d.deliver(ctx, sub, text)
+		_ = d.deliver(ctx, sub, text(sub))
 	}
+}
+
+// anyHearsShopSale reports whether one of the chats also hears shop_sale.
+func anyHearsShopSale(subs []Subscription) bool {
+	for _, s := range subs {
+		if s.Hears(KindShopSale) {
+			return true
+		}
+	}
+	return false
 }
 
 // ShopOrder implements Store for the shop. An order of another organization
@@ -540,6 +591,7 @@ func (s *PGStore) ShopOrder(ctx context.Context, orgID, orderID string) (ShopOrd
 		return ShopOrder{}, err
 	}
 	so := ShopOrder{OrgName: name, Locale: locale, Order: row, Items: items}
+	s.readShopSource(ctx, q, &so)
 	if row.PickupSessionID != nil {
 		err = s.pool.QueryRow(ctx, `
 			SELECT e.name, s.start_at, COALESCE(v.timezone, '')
@@ -549,6 +601,46 @@ func (s *PGStore) ShopOrder(ctx context.Context, orgID, orderID string) (ShopOrd
 			Scan(&so.PickupEvent, &so.PickupStart, &so.PickupZone)
 	}
 	return so, err
+}
+
+// readShopSource fills the order's attribution and the stored Meta names (no
+// call to Meta). Best effort: a failed read leaves the line, or the names,
+// out and never stops the message.
+func (s *PGStore) readShopSource(ctx context.Context, q *gen.Queries, so *ShopOrder) {
+	lctx, cancel := context.WithTimeout(ctx, adNameTimeout)
+	defer cancel()
+	raw, err := s.shopSourceLabels(lctx, q, so.Order)
+	if err != nil {
+		return
+	}
+	var a attribution.Attribution
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return
+	}
+	so.Attribution = &a
+	if _, _, ids := touchOf(a).metaIDs(); len(ids) > 0 {
+		if names, err := s.MetaNames(lctx, so.Order.OrgID.String(), ids); err == nil {
+			so.AdNames = names
+		}
+	}
+}
+
+// shopSourceLabels reads the attribution object that speaks for a shop order:
+// its own, or, for goods bought with tickets, the one of the linked ticket
+// order, as the ads report counts them. An error (no linked order, or a ticket
+// order of a sales link, whose labels this line cannot name) means no line.
+func (s *PGStore) shopSourceLabels(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) ([]byte, error) {
+	if o.Origin != "ticket_cart" && o.Origin != "ticket_topup" {
+		return q.GetShopOrderAttribution(ctx, o.ID, o.OrgID)
+	}
+	if o.TicketOrderID == nil {
+		return nil, ErrNotFound
+	}
+	var raw []byte
+	err := s.pool.QueryRow(ctx,
+		`SELECT attribution FROM orders WHERE id = $1 AND org_id = $2 AND sales_link_id IS NULL`,
+		*o.TicketOrderID, o.OrgID).Scan(&raw)
+	return raw, err
 }
 
 // TicketCart reads the goods paid with this ticket order, excluding later top-ups.

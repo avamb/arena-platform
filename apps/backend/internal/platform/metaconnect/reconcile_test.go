@@ -140,6 +140,31 @@ func TestReconcile_Flags(t *testing.T) {
 	}
 }
 
+// Goods money with no order of its own is a sale for the "nothing sold"
+// flags and finding, and only for them.
+func TestReconcile_GoodsMoneyWithoutOrderIsASale(t *testing.T) {
+	rep := AdsReport{
+		AdAccount: AdAccountInfo{Currency: "EUR"},
+		Campaigns: []AdCampaignItem{camp("1", "a", 100, 0), camp("2", "b", 100, 5)},
+	}
+	got := Reconcile(rep, []OrderGroup{
+		{Source: "fb", Campaign: "1", Currency: "EUR", RevenueMinor: 800},
+		{Source: "fb", Campaign: "2", Currency: "EUR", RevenueMinor: 800},
+	})
+	for _, c := range got.Campaigns {
+		for _, f := range []string{FlagSpendNoSales, FlagMetaNoOurs, FlagOursNoMeta, FlagPurchasesMismatch} {
+			if hasFlag(c, f) {
+				t.Errorf("campaign %s raised %s: %v", c.ID, f, c.Flags)
+			}
+		}
+	}
+	for _, f := range BuildFindings(got, AdsReport{}, got.Reconciliation) {
+		if f.Code == FindingSpendNoSales {
+			t.Errorf("finding %+v", f)
+		}
+	}
+}
+
 func TestIsMetaSource(t *testing.T) {
 	for _, s := range []string{"Facebook", " IG ", "meta", "an", "instagram_ads"} {
 		if !IsMetaSource(s) {

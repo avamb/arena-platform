@@ -24,6 +24,7 @@
 
 import { cleanPct, type ReferralShare } from './referral';
 import type { Attribution } from './attribution';
+import type { BuyerContext } from './pixel';
 
 export const API_BASE: string = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
 
@@ -187,6 +188,8 @@ export interface CheckoutRequest {
   promo_code?: string;
   /** Ad labels of the landing address; omitted when there are none. */
   attribution?: Attribution;
+  /** Meta's browser cookies and the page, for the server's copy of Purchase; only while the pixel runs. */
+  buyer_context?: BuyerContext;
 }
 
 export interface CheckoutCreated {

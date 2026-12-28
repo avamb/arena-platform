@@ -491,3 +491,27 @@ other = "לא ניתן לאמת את ההגדרה."
 ["bot.scan.privacy_retry"]
 other = "ניסיון נוסף"
 
+
+["salesnotify.shop.source"]
+other = "📣 מקור: {{.Name}}"
+
+["salesnotify.shop.source_ad"]
+other = "מודעה ב-{{.Name}}"
+
+["salesnotify.shop.source_campaign_name"]
+other = "קמפיין «{{.Name}}»"
+
+["salesnotify.shop.source_campaign"]
+other = "קמפיין {{.Name}}"
+
+["salesnotify.shop.source_ad_name"]
+other = "מודעה «{{.Name}}»"
+
+["salesnotify.shop.source_ad_id"]
+other = "מודעה {{.Name}}"
+
+["salesnotify.shop.source_no_labels"]
+other = "{{.Name}}, ללא תגיות מודעה"
+
+["salesnotify.shop.source_unknown"]
+other = "כניסה ישירה או לא ידוע"

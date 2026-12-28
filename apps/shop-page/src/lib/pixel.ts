@@ -10,7 +10,7 @@
  * Events are the standard ones Shopify sent: PageView on every address, ViewContent on a
  * product, AddToCart, InitiateCheckout on the checkout page, Purchase once per paid order
  * on the order page of the browser that placed it. Purchase carries `eventID`
- * `order-<number>`, so a server-side (Conversions API) copy can be deduplicated later.
+ * `order-<number>`, so Meta counts it once with the server-side (Conversions API) copy, which uses the same id.
  */
 
 /** Where Meta serves the pixel script; the CSP allows this origin (security-headers.conf.template). */
@@ -89,6 +89,41 @@ export function initPixel(id: string | undefined, host: string, domains: string[
   (pw.fbq as Fbq)('init', id);
   active = true;
   return true;
+}
+
+/** What the checkout request tells the server about this browser, for the server's copy of Purchase. */
+export interface BuyerContext {
+  fbp?: string;
+  fbc?: string;
+  page_url: string;
+}
+
+function cookieValue(cookies: string, name: string): string | undefined {
+  for (const part of cookies.split(';')) {
+    const at = part.indexOf('=');
+    if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim() || undefined;
+  }
+  return undefined;
+}
+
+/**
+ * The buyer's context for the checkout request, or null while the pixel is off: a visit the
+ * pixel does not see is not reported by the server either. `pageUrl` is the checkout page's own
+ * address; its query and hash are dropped, they may carry a token. Never throws.
+ */
+export function buyerContext(pageUrl: string, readCookies: () => string = () => document.cookie): BuyerContext | null {
+  if (!active) return null;
+  const ctx: BuyerContext = { page_url: pageUrl.replace(/[?#].*$/, '') };
+  try {
+    const cookies = readCookies();
+    const fbp = cookieValue(cookies, '_fbp');
+    const fbc = cookieValue(cookies, '_fbc');
+    if (fbp) ctx.fbp = fbp;
+    if (fbc) ctx.fbc = fbc;
+  } catch {
+    /* cookies are blocked: the address alone goes, the checkout goes on */
+  }
+  return ctx;
 }
 
 function fbq(...args: unknown[]): void {

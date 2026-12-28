@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { initPixel, isPixelHost, PIXEL_DELAY_MS, PIXEL_SCRIPT_URL, pixelParams, trackEvent, trackPageView, trackPurchaseOnce } from '../lib/pixel';
+import { buyerContext, initPixel, isPixelHost, PIXEL_DELAY_MS, PIXEL_SCRIPT_URL, pixelParams, trackEvent, trackPageView, trackPurchaseOnce } from '../lib/pixel';
 
 type Queued = { queue: unknown[][] };
 const queue = (): unknown[][] => ((window as unknown as { fbq?: Queued }).fbq?.queue ?? []);
@@ -27,6 +27,23 @@ describe('Meta pixel', () => {
     expect(trackPurchaseOnce('tok', 1, pixelParams([], 'ILS', 100))).toBe(false);
     expect((window as unknown as { fbq?: unknown }).fbq).toBeUndefined();
     expect(document.querySelector('script')).toBeNull();
+  });
+
+  it('gives the checkout a buyer context only while it is on, without the query and hash', () => {
+    const cookies = (): string => 'a=1; _fbp=fb.1.1.2; _fbc=fb.1.3.click=x; x_fbp=no';
+    initPixel('123', 'shop.arenasoldout.com', ['einatwinery.com']);
+    expect(buyerContext('https://shop.arenasoldout.com/einatwinery/checkout', cookies)).toBeNull();
+    initPixel('123', 'www.einatwinery.com', ['einatwinery.com']);
+    expect(buyerContext('https://www.einatwinery.com/checkout?checkout_token=t#p', cookies)).toEqual({
+      fbp: 'fb.1.1.2',
+      fbc: 'fb.1.3.click=x',
+      page_url: 'https://www.einatwinery.com/checkout',
+    });
+    expect(buyerContext('https://www.einatwinery.com/checkout', () => '')).toEqual({ page_url: 'https://www.einatwinery.com/checkout' });
+    const blocked = (): string => {
+      throw new Error('SecurityError');
+    };
+    expect(buyerContext('https://www.einatwinery.com/checkout', blocked)).toEqual({ page_url: 'https://www.einatwinery.com/checkout' });
   });
 
   it('loads Meta script once, after the page settled, and queues init, then one PageView per address', () => {

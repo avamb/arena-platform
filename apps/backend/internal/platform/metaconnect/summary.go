@@ -85,6 +85,16 @@ func oursOrders(c AdCampaignItem) int64 {
 	return n
 }
 
+// oursSold reports whether the platform sold anything for the campaign: an
+// order, or goods money of an order counted earlier.
+func oursSold(c AdCampaignItem) bool {
+	var revenue int64
+	for _, o := range c.Ours {
+		revenue += o.RevenueMinor
+	}
+	return revenue > 0 || oursOrders(c) > 0
+}
+
 func campaignHasFlag(c AdCampaignItem, flag string) bool {
 	for _, f := range c.Flags {
 		if f == flag {
@@ -131,7 +141,7 @@ func BuildFindings(current, previous AdsReport, rec Reconciliation) []Finding {
 			return f
 		}
 
-		if c.SpendMinor > 0 && ours == 0 {
+		if c.SpendMinor > 0 && !oursSold(c) {
 			sev := SeverityWarn
 			if c.SpendMinor*100 >= current.Totals.SpendMinor*spendNoSalesAlertSharePct {
 				sev = SeverityAlert

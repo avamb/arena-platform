@@ -9369,3 +9369,27 @@ other = "El enlace funciona 7 días."
 
 ["bot.scan.link_q_off"]
 other = "<b>{{.Name}}</b>\nEste controlador está desactivado. Un enlace nuevo lo activa de nuevo. ¿Qué pasa con el teléfono anterior?\n\nSustituir: el teléfono anterior ya no podrá controlar entradas.\nConservar: el teléfono anterior vuelve a funcionar y el nuevo enlace solo sirve si queda un hueco libre."
+
+["salesnotify.shop.source"]
+other = "📣 Origen: {{.Name}}"
+
+["salesnotify.shop.source_ad"]
+other = "anuncio en {{.Name}}"
+
+["salesnotify.shop.source_campaign_name"]
+other = "campaña «{{.Name}}»"
+
+["salesnotify.shop.source_campaign"]
+other = "campaña {{.Name}}"
+
+["salesnotify.shop.source_ad_name"]
+other = "anuncio «{{.Name}}»"
+
+["salesnotify.shop.source_ad_id"]
+other = "anuncio {{.Name}}"
+
+["salesnotify.shop.source_no_labels"]
+other = "{{.Name}}, sin etiquetas de anuncio"
+
+["salesnotify.shop.source_unknown"]
+other = "acceso directo o desconocido"

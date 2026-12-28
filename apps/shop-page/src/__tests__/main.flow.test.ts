@@ -186,6 +186,8 @@ describe('storefront wiring', () => {
     const post = calls.filter((c) => c.method === 'POST').pop();
     expect((post?.body as { items: unknown }).items).toEqual([{ variant_id: 'a1', qty: 1 }]);
     expect(post?.body).not.toHaveProperty('captcha_token');
+    // No pixel on the platform host: nothing about the browser is sent.
+    expect(post?.body).not.toHaveProperty('buyer_context');
     expect(post?.body).toHaveProperty('expected_subtotal_minor', 3000);
     document.documentElement.lang = 'ru';
   });

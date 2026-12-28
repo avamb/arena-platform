@@ -27,6 +27,8 @@ type CardRef struct {
 	SubscriptionID string
 	ChatID         string
 	MessageID      int64
+	// HearsSale: the chat also hears shop_sale, so its card names the source.
+	HearsSale bool
 }
 
 // CardStore is what the cards need besides Store. PGStore implements it; a
@@ -81,8 +83,12 @@ func (d *Dispatcher) announceCards(ctx context.Context, targets []Subscription, 
 	if !first {
 		return true // an outbox retry
 	}
-	card := RenderDeliveryCard(st)
+	if anyHearsShopSale(targets) {
+		d.nameShopAds(ctx, &st.Shop)
+	}
 	for _, sub := range targets {
+		st.Shop.ShowSource = sub.Hears(KindShopSale)
+		card := RenderDeliveryCard(st)
 		chat, msgID, err := d.deliverCard(ctx, snd, sub, card)
 		if err != nil {
 			continue
@@ -140,12 +146,13 @@ func (d *Dispatcher) RefreshCards(ctx context.Context, orgID, orderID string) {
 		d.logger.Warn("sales.notify: card state", "order_id", orderID, "error", err.Error())
 		return
 	}
-	card := RenderDeliveryCard(st)
-	rows := card.Rows
-	if !d.deliveryButtons {
-		rows = nil // empty rows remove the buttons of a card sent earlier
-	}
 	for _, ref := range refs {
+		st.Shop.ShowSource = ref.HearsSale
+		card := RenderDeliveryCard(st)
+		rows := card.Rows
+		if !d.deliveryButtons {
+			rows = nil // empty rows remove the buttons of a card sent earlier
+		}
 		if err := snd.EditCard(ctx, ref.ChatID, ref.MessageID, card.Text, rows); err != nil && !IsNotModified(err) {
 			d.logger.Warn("sales.notify: card edit failed", "order_id", orderID, "chat_id", ref.ChatID, "error", err.Error())
 		}
@@ -249,7 +256,7 @@ func (s *PGStore) SaveCard(ctx context.Context, orderID, subscriptionID, chatID 
 // Cards implements CardStore.
 func (s *PGStore) Cards(ctx context.Context, orderID string) ([]CardRef, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT c.subscription_id::text, c.chat_id, c.message_id
+		SELECT c.subscription_id::text, c.chat_id, c.message_id, 'shop_sale' = ANY (s.kinds)
 		  FROM sales_notification_cards c
 		  JOIN sales_notification_subscriptions s ON s.id = c.subscription_id
 		 WHERE c.order_id = $1 AND s.deleted_at IS NULL AND s.bot_removed_at IS NULL
@@ -261,7 +268,7 @@ func (s *PGStore) Cards(ctx context.Context, orderID string) ([]CardRef, error) 
 	var out []CardRef
 	for rows.Next() {
 		var r CardRef
-		if err := rows.Scan(&r.SubscriptionID, &r.ChatID, &r.MessageID); err != nil {
+		if err := rows.Scan(&r.SubscriptionID, &r.ChatID, &r.MessageID, &r.HearsSale); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

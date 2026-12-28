@@ -24487,6 +24487,20 @@ type ShopCheckoutRequest struct {
 	// Buyer Who pays.
 	Buyer ShopBuyer `json:"buyer"`
 
+	// BuyerContext The browser's tracking context, optional. The storefront sends
+	// `fbp`, `fbc` and `page_url` (without a query string), and only
+	// while the Meta pixel runs on the page. The server adds the client
+	// IP and User-Agent it saw and keeps the object beside the order for
+	// one Meta Conversions API `Purchase` of the paid order, with the
+	// event id `order-<number>` the browser pixel uses. It is emptied
+	// when that conversion is final and 30 days after the checkout at
+	// the latest. The buyer's e-mail, phone and name go to Meta only
+	// with an explicit `tracking_consent: true` (with
+	// `tracking_consent_text_version`); `tracking_consent: false` stops
+	// the conversion. A malformed or oversized object is ignored, never
+	// an error.
+	BuyerContext *PublicCheckoutBuyerContext `json:"buyer_context,omitempty"`
+
 	// CaptchaToken The Cloudflare Turnstile response the widget produced; required while the catalog settings publish a `captcha_site_key` (422 `shop.captcha_required` without it, 422 `shop.captcha_failed` when the test did not pass).
 	CaptchaToken *string `json:"captcha_token,omitempty"`
 

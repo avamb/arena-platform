@@ -16,6 +16,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/http/openapi"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/conversions"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hfeed"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
@@ -269,6 +270,10 @@ type checkoutBody struct {
 	// (optional). Kept raw: any JSON value is accepted here and cleaned by
 	// shop.CleanAttribution, so a broken object never refuses the checkout.
 	Attribution json.RawMessage `json:"attribution"`
+	// BuyerContext is the browser context of the visit (fbp, fbc, page_url),
+	// sent only while the Meta pixel runs on the page. Kept raw and cleaned by
+	// conversions.CleanBuyerContext: a broken object is ignored.
+	BuyerContext json.RawMessage `json:"buyer_context"`
 }
 
 func checkoutShopKey(slug string) string {
@@ -330,6 +335,10 @@ func (h *Handler) HandlePublicCheckout(w http.ResponseWriter, r *http.Request) {
 		// The live-unpaid cap per address is counted in the database on this.
 		ClientKeyHash: h.clientKeyHash(r),
 		Attribution:   b.Attribution,
+		BuyerContext:  conversions.CleanBuyerContext(b.BuyerContext, h.clientIP(r), r.UserAgent()),
+	}
+	if consent := conversions.ConsentFromBuyerContext(b.BuyerContext); consent != nil {
+		in.TrackingConsent = consent.Granted
 	}
 	for _, it := range b.Items {
 		in.Items = append(in.Items, shop.CheckoutItem{VariantID: it.VariantID, Qty: it.Qty})

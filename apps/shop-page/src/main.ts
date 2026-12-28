@@ -65,7 +65,7 @@ import { capturePromo, forgetPromo, previewDiscountPct, referralDiscountMinor, s
 import { MSG, REF, SUB, T } from './lib/i18n';
 import { isShopHost } from './lib/links';
 import { formatMoney } from './lib/money';
-import { initPixel, pixelParams, trackEvent, trackPageView, trackPurchaseOnce, type PixelItem } from './lib/pixel';
+import { buyerContext, initPixel, pixelParams, trackEvent, trackPageView, trackPurchaseOnce, type PixelItem } from './lib/pixel';
 import { isOwnOrder, nextDelayMs, phaseFor } from './lib/poll';
 import { fitLoadedImages, watchImageRatios } from './lib/ratio';
 import { applyTheme } from './theme';
@@ -1318,6 +1318,9 @@ async function submitCheckout(form: HTMLFormElement): Promise<void> {
     req.expected_subtotal_minor = subtotalMinor(lines);
     const attribution = readAttribution();
     if (attribution) req.attribution = attribution;
+    // The checkout page's own address, built here rather than read from the address bar.
+    const context = buyerContext(location.origin + buildHref(s.base, '/checkout'));
+    if (context) req.buyer_context = context;
     const created = await createCheckout(s.org, req);
     // A Turnstile token is good for one request.
     resetCaptcha();

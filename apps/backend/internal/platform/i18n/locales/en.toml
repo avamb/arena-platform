@@ -9537,3 +9537,27 @@ other = "The link works for 7 days."
 
 ["bot.scan.link_q_off"]
 other = "<b>{{.Name}}</b>\nThis controller is turned off. A new link turns them on again. What happens to the previous phone?\n\nReplace: the previous phone can no longer check tickets.\nKeep: the previous phone works again, and the new link works only if there is a free place."
+
+["salesnotify.shop.source"]
+other = "📣 Source: {{.Name}}"
+
+["salesnotify.shop.source_ad"]
+other = "{{.Name}} ad"
+
+["salesnotify.shop.source_campaign_name"]
+other = "campaign «{{.Name}}»"
+
+["salesnotify.shop.source_campaign"]
+other = "campaign {{.Name}}"
+
+["salesnotify.shop.source_ad_name"]
+other = "ad «{{.Name}}»"
+
+["salesnotify.shop.source_ad_id"]
+other = "ad {{.Name}}"
+
+["salesnotify.shop.source_no_labels"]
+other = "{{.Name}}, no ad labels"
+
+["salesnotify.shop.source_unknown"]
+other = "direct or unknown"

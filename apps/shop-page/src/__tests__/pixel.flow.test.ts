@@ -26,8 +26,14 @@ let statusBody: Record<string, unknown> = { status: 'pending' };
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-function fakeFetch(input: RequestInfo | URL): Promise<Response> {
+const posts: Record<string, unknown>[] = [];
+
+function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input);
+  if (init?.method === 'POST' && url.endsWith('/checkout')) {
+    posts.push(JSON.parse(String(init.body)));
+    return Promise.resolve(json(409, { error: { code: 'shop.too_many_pending', message: 'x' } }));
+  }
   if (url.includes('/by-host?host=www.einatwinery.com')) return Promise.resolve(json(200, { org_slug: 'einatwinery' }));
   if (url.endsWith('/v1/public/shop/einatwinery')) return Promise.resolve(json(200, catalog));
   if (url.includes('/checkout/')) return Promise.resolve(json(200, statusBody));
@@ -81,6 +87,20 @@ describe('Meta pixel on the shop domain', () => {
     await go('/checkout');
     await until(() => document.getElementById('checkout-form') !== null, 'the checkout form');
     expect(queue().at(-1)).toEqual(['track', 'InitiateCheckout', expect.objectContaining({ num_items: 2, value: 110 })]);
+  });
+
+  it('the checkout request carries the browser context for the server copy of Purchase', async () => {
+    document.cookie = '_fbp=fb.1.1.2';
+    document.cookie = '_fbc=fb.1.3.clk';
+    await go('/checkout?utm_source=x&checkout_token=secret');
+    await until(() => document.getElementById('checkout-form') !== null, 'the checkout form');
+    const form = document.getElementById('checkout-form') as HTMLFormElement;
+    const values = { name: 'Anna Levi', email: 'anna@example.com', phone: '0501234567', address1: 'Herzl 1', city: 'Haifa', postal: '1234567' };
+    for (const [name, v] of Object.entries(values)) (form.elements.namedItem(name) as HTMLInputElement).value = v;
+    (form.elements.namedItem('consent18') as HTMLInputElement).checked = true;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => posts.length > 0, 'the order request');
+    expect(posts[0].buyer_context).toEqual({ fbp: 'fb.1.1.2', fbc: 'fb.1.3.clk', page_url: 'https://www.einatwinery.com/checkout' });
   });
 
   it('a paid order of this browser is one Purchase, never repeated', async () => {

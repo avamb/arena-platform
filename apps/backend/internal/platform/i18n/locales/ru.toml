@@ -9547,3 +9547,27 @@ other = "Ссылка действует 7 дней."
 
 ["bot.scan.link_q_off"]
 other = "<b>{{.Name}}</b>\nКонтролёр выключен. Новая ссылка включит его снова. Что сделать с прежним телефоном?\n\nЗаменить: прежний телефон больше не сможет проверять билеты.\nОставить: прежний телефон снова заработает, а новая ссылка подойдёт, только если есть свободное место."
+
+["salesnotify.shop.source"]
+other = "📣 Источник: {{.Name}}"
+
+["salesnotify.shop.source_ad"]
+other = "реклама в {{.Name}}"
+
+["salesnotify.shop.source_campaign_name"]
+other = "кампания «{{.Name}}»"
+
+["salesnotify.shop.source_campaign"]
+other = "кампания {{.Name}}"
+
+["salesnotify.shop.source_ad_name"]
+other = "объявление «{{.Name}}»"
+
+["salesnotify.shop.source_ad_id"]
+other = "объявление {{.Name}}"
+
+["salesnotify.shop.source_no_labels"]
+other = "{{.Name}}, без меток объявления"
+
+["salesnotify.shop.source_unknown"]
+other = "прямой переход или неизвестно"

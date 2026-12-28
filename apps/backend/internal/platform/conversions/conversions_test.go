@@ -24,9 +24,19 @@ type fakeStore struct {
 	status   string
 	reason   string
 	retryAt  time.Time
+
+	shopOrder  ShopOrderData
+	shopQueued []uuid.UUID
 }
 
 func (f *fakeStore) Enqueue(context.Context, uuid.UUID) error { return nil }
+func (f *fakeStore) EnqueueShop(_ context.Context, id uuid.UUID) error {
+	f.shopQueued = append(f.shopQueued, id)
+	return nil
+}
+func (f *fakeStore) ShopOrder(context.Context, uuid.UUID) (ShopOrderData, error) {
+	return f.shopOrder, nil
+}
 func (f *fakeStore) ClaimDue(context.Context, int) ([]Delivery, error) {
 	d := f.due
 	f.due = nil

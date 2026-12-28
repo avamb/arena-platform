@@ -441,6 +441,17 @@ func TestShopDelivery_ServiceRoute(t *testing.T) {
 		t.Fatalf("card = %d %v", code, body)
 	}
 
+	// The source line is on the re-rendered card only in a chat that also
+	// hears shop_sale.
+	if strings.Contains(body["card"].(map[string]any)["text"].(string), "📣") {
+		t.Fatalf("a delivery group sees the source: %v", body)
+	}
+	e.exec(`UPDATE sales_notification_subscriptions SET kinds = '{shop_sale,shop_delivery}' WHERE chat_id = $1`, chatA)
+	_, body = e.doHdr(http.MethodPost, "/v1/bot/shop-delivery/card", deliverySvcToken, fmt.Sprintf(`{"chat_id":%q,"order_id":%q}`, chatA, o.ID), nil)
+	if !strings.Contains(body["card"].(map[string]any)["text"].(string), "📣") {
+		t.Fatalf("no source on the card of a sales chat: %v", body)
+	}
+
 	// A refunded order: "do not ship", no buttons.
 	r := e.paidOrder(variant, 1)
 	if code, body, _ := e.do(http.MethodPost, e.orgPath(e.orgA, "/orders/"+r.ID.String()+"/refund"), e.ownerA, `{}`); code != http.StatusOK {
