@@ -190,6 +190,10 @@ type checkoutStatusResponse struct {
 	// or the order's buyer e-mail already has a pending or confirmed
 	// subscription.
 	MarketingOffer *checkoutMarketingOffer `json:"marketing_offer"`
+	// TicketsEmail is the MASKED buyer address (a•••@gmail.com) when the order
+	// is paid and the ticket letter to it is queued or sent for every active
+	// ticket, else null (always present). See checkoutTicketsEmail.
+	TicketsEmail *string `json:"tickets_email"`
 }
 
 // checkoutMarketingOffer is the marketing_offer block of the order status.
@@ -297,6 +301,7 @@ func (h *Handler) HandleGetPublicCheckoutStatus(w http.ResponseWriter, r *http.R
 	// order number the buyer's e-mail and PDF print (order_number).
 	var orderNumber *int64
 	var marketingOffer *checkoutMarketingOffer
+	var ticketsEmail *string
 	if h.checkoutQueries != nil {
 		if ord, ordErr := h.checkoutQueries.GetOrderByCheckoutSession(ctx, cs.ID); ordErr == nil {
 			num := ord.SystemID
@@ -316,6 +321,7 @@ func (h *Handler) HandleGetPublicCheckoutStatus(w http.ResponseWriter, r *http.R
 			}
 			if publicStatus == publicStatusPaid {
 				marketingOffer = h.checkoutMarketingOffer(ctx, cs.OrgID, ord.BuyerEmail)
+				ticketsEmail = h.checkoutTicketsEmail(ctx, cs.ID, ord.BuyerEmail)
 			}
 		}
 	}
@@ -357,6 +363,7 @@ func (h *Handler) HandleGetPublicCheckoutStatus(w http.ResponseWriter, r *http.R
 		Tickets:           []checkoutStatusTicketResponse{},
 
 		MarketingOffer: marketingOffer,
+		TicketsEmail:   ticketsEmail,
 	}
 
 	resp.Event = h.checkoutEventBlock(ctx, reservation.SessionID)

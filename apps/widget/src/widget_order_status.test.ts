@@ -35,7 +35,8 @@ describe('paid order panel', () => {
   it('offers a way back to the picker, and only once the order is paid', () => {
     expect(orderStatusSource).toContain('data-testid="buy-more"');
     expect(orderStatusSource).toContain('{t.buy_more}');
-    expect(widgetSource).toContain("onDone={!statusOnly && orderStatus.status === 'paid' ? handleDone : undefined}");
+    // (or it was paid, and a reload brought it back under review).
+    expect(widgetSource).toContain("onDone={!statusOnly && (orderStatus.status === 'paid' || restoredPaid) ? handleDone : undefined}");
     // Leaving the panel must also refresh what is on sale, or the picker
     // would still offer the places this buyer has just bought.
     expect(widgetSource).toContain('function handleDone');

@@ -119,9 +119,12 @@ describe('two even columns for an event without a seat map', () => {
     expect(box.classList.contains('asa-hero-description--open')).toBe(false);
   });
 
-  it('drops the columns, poster and description when the order is paid', () => {
+  it.each([
+    ['the order is paid', 'arena:order_paid'],
+    ['a reload brings the paid order back', 'arena:order_restored'],
+  ])('drops the columns, poster and description when %s', (_when, name) => {
     render(page(false));
-    widget().dispatchEvent(new CustomEvent('arena:order_paid', { detail: {} }));
+    widget().dispatchEvent(new CustomEvent(name, { detail: {} }));
     expect(container.classList.contains(SPLIT)).toBe(false);
     expect(container.querySelector('.asa-hero')!.classList.contains('asa-hero--paid')).toBe(true);
     expect(container.querySelector('.asa-column')!.classList.contains('asa-hero--paid')).toBe(true);

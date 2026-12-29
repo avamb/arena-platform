@@ -11,6 +11,7 @@
  * the widget then says so and the next press sends `discount: false`.
  */
 
+import { formatPrice } from './checkout.js';
 import { getMarketingStrings } from './marketingI18n.js';
 
 /**
@@ -86,11 +87,7 @@ export function formatMarketingDiscount(d: MarketingDiscount | null | undefined,
   if (!d || !(d.value > 0)) return '';
   if (d.type === 'percent') return `${d.value} %`;
   if (d.type === 'fixed_amount' && d.currency) {
-    try {
-      return new Intl.NumberFormat(locale || 'en', { style: 'currency', currency: d.currency }).format(d.value / 100);
-    } catch {
-      return `${(d.value / 100).toFixed(2)} ${d.currency}`;
-    }
+    return formatPrice(d.value, d.currency, locale || 'en');
   }
   return '';
 }

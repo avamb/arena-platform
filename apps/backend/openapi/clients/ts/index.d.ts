@@ -37851,6 +37851,11 @@ export interface components {
                 /** @description The consent text version to send to `POST /v1/public/checkout/{checkout_token}/marketing`; the route accepts only this one. */
                 text_version: string;
             } | null;
+            /**
+             * @description Always present. The masked buyer address the ticket letter goes to (the first character, three dots and the full domain, for example `a•••@gmail.com`), or null. It is set only when `status` is `paid`, the order has active tickets, and for every one of them the letter to the buyer's e-mail is queued or sent. It is null while the tickets are not issued yet, when a letter failed or was not queued, and when the tickets were last sent to another address. The full address is never returned.
+             * @example a•••@gmail.com
+             */
+            tickets_email: string | null;
         };
         /**
          * @description Request body for `POST /v1/checkout/start`. Creates a new checkout

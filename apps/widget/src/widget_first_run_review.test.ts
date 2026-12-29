@@ -18,12 +18,12 @@ describe('cart bar with a platform quote (promo or mailing tick)', () => {
   it('shows the quoted total and fee, not subtotal + fee', () => {
     // 50.00 - 10.00 discount, fee 0.40 on the discounted base
     const html = bar({ total: 4040, fee: 40, currency: 'EUR' });
-    expect(html).toContain('€40.4<');
-    expect(html).toContain('€0.4<');
-    expect(html).not.toContain('€50.5<');
+    expect(html).toContain('€40.40<');
+    expect(html).toContain('€0.40<');
+    expect(html).not.toContain('€50.50<');
   });
   it('without a quote it is subtotal + fee as before', () => {
-    expect(bar(null)).toContain('€50.5<');
+    expect(bar(null)).toContain('€50.50<');
   });
   it('the widget lifts the quote of the sheet into both bars', () => {
     expect(widgetSource.match(/quote=\{miniQuote\}/g)?.length).toBe(2);

@@ -88,7 +88,12 @@
     saveDurableCheckoutToken,
     restoreDurableCheckoutToken,
     clearDurableCheckoutToken,
+    savePaidOrder,
+    restorePaidOrder,
+    clearPaidOrder,
+    paidOrderToken,
     getCheckoutTokenFromSearch,
+    searchWithoutCheckoutToken,
     buildCartFromSelection,
     buildSeatCategoryIndex,
     buildCategoryByIndex,
@@ -243,9 +248,19 @@
    */
   const tokenScope = $derived(normEventId || normSessionId || '');
 
+  /** Whose paid order is remembered (see `restorePaidOrder`). */
+  const paidOrderMount = $derived({ feed: normFeedToken, scope: tokenScope, sessionId: normSessionId });
+  // The orders this widget started or found stored under its own scope. On a page
+  // with several widgets each reads the `checkout_token` of the address; only
+  // the one that owns the order remembers it as paid.
+  const ownTokens = new Set<string>();
+
   // The tab's copy (sessionStorage) and a time-limited copy for a new tab
   // (localStorage, same key): a closed tab must not lose an unpaid order.
+  // A new checkout ends the confirmation of the order paid before it.
   function rememberCheckoutToken(token: string): void {
+    clearPaidOrder(paidOrderMount);
+    ownTokens.add(token);
     saveCheckoutToken(token, undefined, tokenScope);
     saveDurableCheckoutToken(token, normFeedToken, tokenScope);
   }
@@ -559,6 +574,12 @@
   /** …and the refusal was about numbered seats, not general admission. */
   let recoverSeats = $state(false);
   let orderStatus = $state<CheckoutStatusResponse | null>(null);
+  // The event of the order on the status view. A page opened on an order has not
+  // loaded the feed's event: the status answer names it, so the thank-you page
+  // does not offer the same event again.
+  const orderEvent = $derived(
+    event ?? (orderStatus?.event ? { id: orderStatus.event.event_id, name: orderStatus.event.name } : null),
+  );
   // Set while the order status could not be read (lib/statusRetry.ts).
   let statusRetry = $state.raw<{ failures: number; run: () => void } | null>(null);
   let statusBusy = $state(false);
@@ -571,6 +592,18 @@
   // A pending order on the status view is asked again this often, so a late
   // webhook still turns the view into "paid".
   const PENDING_POLL_MS = 3000;
+  // A paid order whose tickets are not issued yet is asked again as often, for
+  // about two minutes; then on every fifth tick (15 s) for as long as the page
+  // says that they will appear.
+  const TICKETS_FAST_READS = 40;
+  // The paid order a reload brought back (lib/store.ts, savePaidOrder). It is
+  // a confirmation, not an order in progress: no purchase event for the host
+  // page, and anything but good news ends it with the picker.
+  let restoredPaidToken = $state<string | null>(null);
+  const restoredPaid = $derived(restoredPaidToken !== null && restoredPaidToken === checkoutToken);
+  // The address typed for the order of this token, in memory only: the paid
+  // view may show it in full instead of the platform's masked one.
+  let submittedEmail = $state.raw<{ token: string; email: string } | null>(null);
   // Order outcomes already told to the host page ("paid:<token>", ...).
   const announcedOutcomes = new Set<string>();
   /** True the first time a key is seen: the caller announces it then. */
@@ -1251,6 +1284,17 @@
     const urlToken = getCheckoutTokenFromSearch(window.location.search);
     const storedToken = restoreCheckoutToken(undefined, tokenScope);
     const resumeToken = urlToken ?? storedToken;
+    if (storedToken) ownTokens.add(storedToken);
+    // A bank may return the buyer in a new tab: the shared copy names the owner.
+    const sharedToken = urlToken ? restoreDurableCheckoutToken(normFeedToken, tokenScope) : null;
+    if (sharedToken) ownTokens.add(sharedToken);
+
+    // The return address of an order this tab has shown as paid already, loaded
+    // again: the confirmation comes back, the host page counted the purchase.
+    if (urlToken && !statusOnly && paidOrderToken(paidOrderMount) === urlToken) {
+      showRestoredPaid(urlToken);
+      return;
+    }
 
     if (resumeToken) {
       // Restore order status view. Opened without the token in the address
@@ -1264,6 +1308,14 @@
     }
 
     if (!normFeedToken || statusOnly) return;
+
+    // Paid within the last hour in this tab: the confirmation again, not an
+    // empty picker the buyer would pay in a second time.
+    const paidToken = restorePaidOrder(paidOrderMount);
+    if (paidToken) {
+      showRestoredPaid(paidToken);
+      return;
+    }
 
     // A new tab: an order left unpaid in a closed tab of this event.
     const durableToken = restoreDurableCheckoutToken(normFeedToken, tokenScope);
@@ -1708,6 +1760,7 @@
     consumingPrepared = false;
     rememberCheckoutToken(p.token);
     checkoutToken = p.token;
+    submittedEmail = { token: p.token, email: values.email };
     holdExpiresAt = outcome.attach?.expires_at ?? p.expiresAt;
     noteOrderExpiry(holdExpiresAt);
     dispatchWidgetEvent(host, ARENA_EVENTS.PAYMENT_STARTED, {
@@ -1852,6 +1905,7 @@
       // Save token in case user returns after the payment page.
       rememberCheckoutToken(response.checkout_token);
       checkoutToken = response.checkout_token;
+      submittedEmail = { token: response.checkout_token, email: values.email };
       // Store the hold expiry so MiniCart/CartSheet can show the countdown
       // during the brief redirecting stage (WID-S1 fix #3 + #4).
       holdExpiresAt = response.expires_at;
@@ -2045,6 +2099,10 @@
       );
       // The buyer left this order while it was being read.
       if (checkoutToken !== token) return;
+      if (restoredPaid && (read.status === 'failed' || read.status === 'expired' || read.status === 'cancelled')) {
+        dropRestoredPaid(token);
+        return;
+      }
       orderStatus = read;
       statusRetry = null;
       // WID-T3: use server-side expires_at from order-status to drive countdown.
@@ -2081,13 +2139,23 @@
       // return page itself keeps working: its token is in the URL.
       if (status === 'paid' || status === 'failed' || status === 'expired' || status === 'cancelled' || status === 'date_cancelled') {
         forgetCheckoutToken(token);
+        // The confirmation of a PAID order outlives a reload in a record of
+        // its own; an order that is over some other way has none.
+        if (status !== 'paid') clearPaidOrder(paidOrderMount, undefined, token);
+        else if (!statusOnly && normFeedToken && ownTokens.has(token)) savePaidOrder(token, paidOrderMount, orderStatus.event?.session_id);
       }
       if (status === 'paid') {
         // The hold became the order: its key is of no use any more.
         holdCtl?.forget();
         // The status can be read again (polling, a reload of the view): the
-        // host page hears about a paid order once.
-        if (announceOnce(`paid:${token}`)) dispatchWidgetEvent(host, ARENA_EVENTS.ORDER_PAID, {
+        // host page hears about a paid order once. After a reload it heard
+        // about the purchase already: that is another event.
+        if (restoredPaid) {
+          if (announceOnce(`restored:${token}`)) dispatchWidgetEvent(host, ARENA_EVENTS.ORDER_RESTORED, {
+            checkoutToken: token,
+            orderRef: orderStatus.order_number != null ? String(orderStatus.order_number) : null,
+          });
+        } else if (announceOnce(`paid:${token}`)) dispatchWidgetEvent(host, ARENA_EVENTS.ORDER_PAID, {
           checkoutToken: token,
           // The order number of the ticket e-mail and the PDF.
           orderRef: orderStatus.order_number != null ? String(orderStatus.order_number) : null,
@@ -2104,6 +2172,10 @@
       if (checkoutToken !== token) return;
       if (isLostAnswer(err)) {
         askLater();
+        return;
+      }
+      if (restoredPaid) {
+        dropRestoredPaid(token);
         return;
       }
       const apiErr = err as ApiError;
@@ -2162,6 +2234,42 @@
     }
   }
 
+  /** A reload of a page whose order was paid in this tab: its confirmation again. */
+  function showRestoredPaid(token: string): void {
+    checkoutToken = token;
+    restoredPaidToken = token;
+    stage = 'order-status';
+    void loadOrderStatus(token);
+  }
+
+  /** The paid order is over for this page: a later reload opens the picker, whether it came from the record or the address. */
+  function forgetPaidOrder(token: string): void {
+    clearPaidOrder(paidOrderMount, undefined, token);
+    const search = searchWithoutCheckoutToken(window.location.search, token);
+    if (search === null) return;
+    try {
+      const url = new URL(window.location.href);
+      url.search = search;
+      window.history.replaceState(window.history.state, '', url.href);
+    } catch { /* a sandboxed page: the address stays */ }
+  }
+
+  /**
+   * The order a reload brought back is not a paid one any more (refunded,
+   * unknown to the platform, ...): the picker, without a word about it. The
+   * buyer did not ask for that order now.
+   */
+  function dropRestoredPaid(token: string): void {
+    forgetPaidOrder(token);
+    restoredPaidToken = null;
+    checkoutToken = null;
+    orderStatus = null;
+    statusRetry = null;
+    holdExpiresAt = null;
+    stage = 'selecting';
+    void resolveAndLoadFromFeed(normFeedToken);
+  }
+
   // The next read after a lost answer: growing pauses, only while the page is
   // visible. A read in flight (also one the buyer asked for) stops the clock.
   $effect(() => {
@@ -2195,6 +2303,7 @@
     // This tab's own copy only: the durable one keeps its first saved_at, so
     // the time limit still counts from the checkout.
     saveCheckoutToken(token, undefined, tokenScope);
+    ownTokens.add(token);
     checkoutToken = token;
     orderUnpaidAfterMs = 0;
     stage = 'order-status';
@@ -2265,7 +2374,8 @@
         .then(
           async (s) => {
             if (!alive || checkoutToken !== token || stage !== 'order-status') return;
-            if (s.status !== 'pending') {
+            // Settled, or parked for a manual check meanwhile (another panel).
+            if (s.status !== 'pending' || !!s.under_review !== !!orderStatus?.under_review) {
               alive = false;
               clearInterval(timer);
               await loadOrderStatus(token);
@@ -2273,6 +2383,49 @@
           },
           () => {
             /* a failed poll says nothing: ask again */
+          },
+        )
+        .finally(() => {
+          inFlight = false;
+        });
+    }, PENDING_POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  });
+
+  // A paid order whose tickets are not issued yet: asked again until they come,
+  // one request at a time, only while the page is visible. The new answer only
+  // fills the view; the host page heard about the order already.
+  $effect(() => {
+    const token = checkoutToken;
+    if (stage !== 'order-status' || orderStatus?.status !== 'paid' || orderStatus.tickets?.length || !token) return;
+    let alive = true;
+    let inFlight = false;
+    let asked = 0;
+    let ticks = 0;
+    const timer = setInterval(() => {
+      ticks += 1;
+      if (inFlight || !alive || document.visibilityState === 'hidden') return;
+      if (asked >= TICKETS_FAST_READS && ticks < 5) return;
+      asked += 1;
+      ticks = 0;
+      inFlight = true;
+      void withTimeout(STATUS_READ_TIMEOUT_MS, () => getCheckoutStatus(token, resolvedApiBase))
+        .then(
+          (s) => {
+            if (!alive) return;
+            if (s.status === 'paid') {
+              if (s.tickets?.length) orderStatus = s;
+              return;
+            }
+            alive = false;
+            clearInterval(timer);
+            void loadOrderStatus(token);
+          },
+          () => {
+            /* a failed read says nothing: ask again */
           },
         )
         .finally(() => {
@@ -2375,7 +2528,11 @@
     clearPaymentBlock();
     orderUnpaidAfterMs = null;
     stage = 'order-status';
-    if (checkoutToken) await loadOrderStatus(checkoutToken);
+    if (checkoutToken) {
+      // Paid on this very page, whoever opened it: the order is this widget's.
+      ownTokens.add(checkoutToken);
+      await loadOrderStatus(checkoutToken);
+    }
   }
 
   /**
@@ -2497,10 +2654,16 @@
    * forgets it on any terminal status), so this only resets the view and the
    * cart it was built from; the availability the picker shows is reloaded so
    * the seats just sold are not offered again.
+   *
+   * A later reload must open the picker too: the record of the paid order goes,
+   * and so does this order's `checkout_token` in the address.
    */
   function handleDone(): void {
     Object.assign(buyerDraft, emptyBuyerDraft());
     clearPaymentBlock();
+    if (checkoutToken) forgetPaidOrder(checkoutToken);
+    restoredPaidToken = null;
+    submittedEmail = null;
     checkoutToken = null;
     orderStatus = null;
     orderUnpaidAfterMs = null;
@@ -2544,13 +2707,14 @@
         onChooseAgain={!statusOnly && recoverRefused ? chooseAgainAfterExpiry : undefined}
         chooseSeats={recoverSeats}
         onRetry={statusOnly ? undefined : handleRetry}
-        onDone={!statusOnly && orderStatus.status === 'paid' ? handleDone : undefined}
+        onDone={!statusOnly && (orderStatus.status === 'paid' || restoredPaid) ? handleDone : undefined}
+        typedEmail={submittedEmail?.token === checkoutToken ? submittedEmail?.email : ''}
         unpaidAfterMs={statusOnly ? null : orderUnpaidAfterMs}
         onChooseSeats={statusOnly ? undefined : leaveUnpaidOrder}
         apiBase={resolvedApiBase}
         {checkoutToken}
         feedToken={normFeedToken}
-        {event}
+        event={orderEvent}
         actionLoading={orderActionLoading}
         actionError={orderActionError}
       />

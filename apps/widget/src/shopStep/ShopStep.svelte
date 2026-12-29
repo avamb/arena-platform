@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { PublicShopItem } from '../lib/checkout.js';
-  import { interpolate } from '../lib/checkout.js';
+  import { formatPrice, interpolate } from '../lib/checkout.js';
   import { getShopStepStrings } from '../lib/shopStepI18n.js';
   import { isRtlLocale } from '../utils.js';
   import { variantLabel } from './shopCart.js';
@@ -64,7 +64,7 @@
           {@const label = variantLabel(variant.title)}
           {@const name = [offer.title, label].filter(Boolean).join(' ')}
           <label>
-            <span>{label || offer.title} · {new Intl.NumberFormat(locale, { style: 'currency', currency: offers.currency }).format(variant.price_minor / 100)}</span>
+            <span>{label || offer.title} · {formatPrice(variant.price_minor, offers.currency, locale)}</span>
             <input aria-label={name} type="number" min="0" {max}
               disabled={busy || locked}
               aria-invalid={(quantities[variant.id] ?? 0) > max}

@@ -22970,7 +22970,7 @@ components:
         Response body for `GET /v1/public/checkout/{checkout_token}`.
         Returns the current order status and cart contents for an anonymous buyer.
         No JWT required — the opaque `checkout_token` in the path is the credential.
-      required: [status, checkout_token, checkout_session_id, items, tickets, marketing_offer]
+      required: [status, checkout_token, checkout_session_id, items, tickets, marketing_offer, tickets_email]
       properties:
         status:
           type: string
@@ -23101,6 +23101,18 @@ components:
             text_version:
               type: string
               description: The consent text version to send to `POST /v1/public/checkout/{checkout_token}/marketing`; the route accepts only this one.
+        tickets_email:
+          type: [string, "null"]
+          description: >-
+            Always present. The masked buyer address the ticket letter goes to
+            (the first character, three dots and the full domain, for example
+            `a•••@gmail.com`), or null. It is set only when `status` is `paid`,
+            the order has active tickets, and for every one of them the letter
+            to the buyer's e-mail is queued or sent. It is null while the
+            tickets are not issued yet, when a letter failed or was not
+            queued, and when the tickets were last sent to another address.
+            The full address is never returned.
+          example: "a•••@gmail.com"
 
     StartCheckoutRequest:
       type: object

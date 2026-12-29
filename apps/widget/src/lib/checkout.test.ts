@@ -14,7 +14,7 @@
  *  • All four locale i18n tables present and non-empty
  */
 
-import { describe, test, expect } from 'vitest';
+import { describe, test, expect, vi } from 'vitest';
 import {
   editDistance,
   suggestEmailFix,
@@ -23,6 +23,7 @@ import {
   isBuyerFormValid,
   buildCheckoutPayload,
   formatPrice,
+  payButtonLabel,
   isCheckoutPending,
   isCheckoutRecoverable,
   interpolate,
@@ -387,6 +388,41 @@ describe('formatPrice', () => {
 
   test('empty currency → raw integer string', () => {
     expect(formatPrice(500, '')).toBe('500');
+  });
+
+  test('whole amount has no decimals, amount with a fraction has two', () => {
+    expect(formatPrice(1010, 'EUR', 'en-US')).toBe('€10.10');
+    expect(formatPrice(10, 'EUR', 'en-US')).toBe('€0.10');
+    expect(formatPrice(1000, 'EUR', 'en-US')).toBe('€10');
+    expect(formatPrice(1050, 'EUR', 'en-US')).toBe('€10.50');
+    expect(formatPrice(999, 'EUR', 'en-US')).toBe('€9.99');
+    expect(formatPrice(0, 'EUR', 'en-US')).toBe('€0');
+  });
+
+  test('currency code is upper-cased', () => {
+    expect(formatPrice(1000, 'eur', 'en-US')).toBe('€10');
+  });
+
+  test('a bad currency code falls back to amount and code', () => {
+    expect(formatPrice(1010, 'EU1', 'en-US')).toBe('10.10 EU1');
+    expect(formatPrice(1000, 'EU1', 'en-US')).toBe('10 EU1');
+  });
+});
+
+describe('payButtonLabel', () => {
+  test('names the amount with cents: "Pay €10.10"', () => {
+    // The amount follows the host locale; pin it to en-US for this check.
+    const RealNumberFormat = Intl.NumberFormat;
+    const spy = vi
+      .spyOn(Intl, 'NumberFormat')
+      .mockImplementation(function (_locale?: string | string[], options?: Intl.NumberFormatOptions) {
+        return new RealNumberFormat('en-US', options);
+      } as unknown as typeof Intl.NumberFormat);
+    try {
+      expect(payButtonLabel(1010, 'EUR', 'en')).toBe('Pay €10.10');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

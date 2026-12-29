@@ -58,3 +58,23 @@ func TestValid(t *testing.T) {
 		}
 	}
 }
+
+func TestMask(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"anna@gmail.com", "a•••@gmail.com"},
+		{"Anna.Smith+x@Mail.Example.com", "A•••@Mail.Example.com"},
+		{"a@example.com", "a•••@example.com"},
+		{" anna@example.com ", "a•••@example.com"},
+		{"анна@пример.рф", "а•••@пример.рф"},
+		{"żaneta@example.pl", "ż•••@example.pl"},
+		{"annaexample.com", ""},
+		{"@example.com", ""},
+		{"anna@", ""},
+		{"", ""},
+	}
+	for _, c := range cases {
+		if got := Mask(c.in); got != c.want {
+			t.Errorf("Mask(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

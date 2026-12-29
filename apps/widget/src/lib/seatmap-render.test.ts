@@ -238,10 +238,10 @@ describe('buildPriceLabel', () => {
     const cp: CategoryPrice[] = [
       { index: 1, name: 'Parter', color: '#f00', price_amount: 5000, currency: 'CZK' },
     ];
-    expect(buildPriceLabel(1, cp)).toBe('50.00 CZK');
+    expect(buildPriceLabel(1, cp)).toBe('50 CZK');
   });
 
-  it('formats price_amount with two decimal places', () => {
+  it('gives a price_amount with a fraction two decimal places', () => {
     const cp: CategoryPrice[] = [
       { index: 2, name: 'Balkon', color: '#00f', price_amount: 1250, currency: 'CZK' },
     ];
@@ -458,16 +458,16 @@ describe('buildSeatMapSVG', () => {
 
   it('seat aria-label includes price when categoryPrices has price_amount', () => {
     const svg = buildSeatMapSVG(makeGeometry(), categoryPrices, {});
-    // categoryPrices fixture: index 1 → price_amount 5000 CZK → "50.00 CZK"
-    expect(svg).toContain('50.00 CZK');
-    // index 2 → 3000 CZK → "30.00 CZK"
-    expect(svg).toContain('30.00 CZK');
+    // categoryPrices fixture: index 1 → price_amount 5000 CZK → "50 CZK"
+    expect(svg).toContain('50 CZK');
+    // index 2 → 3000 CZK → "30 CZK"
+    expect(svg).toContain('30 CZK');
   });
 
   it('seat aria-label format is: section, row, seat, price, status', () => {
     const svg = buildSeatMapSVG(makeGeometry(), categoryPrices, {});
-    // Parter / Row 1 / seat 1 / 50.00 CZK / available
-    expect(svg).toContain('Parter, row 1, seat 1, 50.00 CZK, available');
+    // Parter / Row 1 / seat 1 / 50 CZK / available
+    expect(svg).toContain('Parter, row 1, seat 1, 50 CZK, available');
   });
 
   it('seat aria-label uses price_hint when available', () => {
@@ -501,15 +501,15 @@ describe('buildSeatMapSVG', () => {
 
   it('emits data-base-label attribute (without status suffix) on seat circles (WID-S2)', () => {
     const svg = buildSeatMapSVG(makeGeometry(), categoryPrices, {});
-    // Base label for Parter row 1 seat 1 with price 50.00 CZK — no status suffix.
-    expect(svg).toContain('data-base-label="Parter, row 1, seat 1, 50.00 CZK"');
+    // Base label for Parter row 1 seat 1 with price 50 CZK — no status suffix.
+    expect(svg).toContain('data-base-label="Parter, row 1, seat 1, 50 CZK"');
   });
 
   it('data-base-label and aria-label are consistent (base + status = full label)', () => {
     const svg = buildSeatMapSVG(makeGeometry(), categoryPrices, {});
     // aria-label should be base-label + ", " + status.
-    expect(svg).toContain('data-base-label="Parter, row 1, seat 1, 50.00 CZK"');
-    expect(svg).toContain('aria-label="Parter, row 1, seat 1, 50.00 CZK, available"');
+    expect(svg).toContain('data-base-label="Parter, row 1, seat 1, 50 CZK"');
+    expect(svg).toContain('aria-label="Parter, row 1, seat 1, 50 CZK, available"');
   });
 });
 
@@ -581,13 +581,13 @@ describe('applySeatStatusUpdate', () => {
     // Simulate a seat circle produced by buildSeatMapSVG (has data-base-label).
     const div = document.createElement('div');
     div.innerHTML = `<svg><circle data-seat-key="P|1|1" data-cat="1" data-status="conflict"
-      data-base-label="Parter, row 1, seat 1, 50.00 CZK"
-      aria-label="Parter, row 1, seat 1, 50.00 CZK, conflict — not available" fill="#b91c1c" /></svg>`;
+      data-base-label="Parter, row 1, seat 1, 50 CZK"
+      aria-label="Parter, row 1, seat 1, 50 CZK, conflict — not available" fill="#b91c1c" /></svg>`;
     const catMap = new Map([[1, '#ff0000']]);
     applySeatStatusUpdate(div, { 'P|1|1': 'available' as SeatStatusValue }, catMap);
     const el = div.querySelector('[data-seat-key="P|1|1"]') as SVGCircleElement;
     // aria-label should now be base-label + ", available" (no regex, no leftover suffix).
-    expect(el.getAttribute('aria-label')).toBe('Parter, row 1, seat 1, 50.00 CZK, available');
+    expect(el.getAttribute('aria-label')).toBe('Parter, row 1, seat 1, 50 CZK, available');
   });
 });
 
@@ -642,9 +642,9 @@ describe('applyConflictHighlight', () => {
     const div = document.createElement('div');
     div.innerHTML = `<svg><circle
       data-seat-key="P|1|4" data-status="available" data-cat="1"
-      data-base-label="Parter, row 1, seat 4, 50.00 CZK"
+      data-base-label="Parter, row 1, seat 4, 50 CZK"
       fill="#ff0000"
-      aria-label="Parter, row 1, seat 4, 50.00 CZK, available"
+      aria-label="Parter, row 1, seat 4, 50 CZK, available"
     /></svg>`;
     applySelectionHighlights(div, new Set(['P|1|4']), new Set());
 
@@ -652,7 +652,7 @@ describe('applyConflictHighlight', () => {
 
     const circle = div.querySelector('[data-seat-key="P|1|4"]') as SVGCircleElement;
     expect(circle.getAttribute('aria-label')).toBe(
-      'Parter, row 1, seat 4, 50.00 CZK, conflict — not available, selected',
+      'Parter, row 1, seat 4, 50 CZK, conflict — not available, selected',
     );
   });
 
@@ -855,24 +855,24 @@ describe('clearConflictHighlight', () => {
     // Seat produced by buildSeatMapSVG has data-base-label.
     div.innerHTML = `<svg><circle
       data-seat-key="P|1|1" data-cat="1" data-status="conflict"
-      data-base-label="Parter, row 1, seat 1, 50.00 CZK"
+      data-base-label="Parter, row 1, seat 1, 50 CZK"
       fill="${CONFLICT_COLOR}"
-      aria-label="Parter, row 1, seat 1, 50.00 CZK, conflict — not available"
+      aria-label="Parter, row 1, seat 1, 50 CZK, conflict — not available"
     /></svg>`;
     const catColorMap = new Map([[1, '#ff0000']]);
     clearConflictHighlight(div, new Set(['P|1|1']), catColorMap, {});
     const el = div.querySelector('[data-seat-key="P|1|1"]') as SVGCircleElement;
     // Full label must be restored from base-label + status, not regex over live label.
-    expect(el.getAttribute('aria-label')).toBe('Parter, row 1, seat 1, 50.00 CZK, available');
+    expect(el.getAttribute('aria-label')).toBe('Parter, row 1, seat 1, 50 CZK, available');
   });
 
   it('restores base, status, and selected after clearing a selected-seat conflict', () => {
     const div = document.createElement('div');
     div.innerHTML = `<svg><circle
       data-seat-key="P|1|2" data-cat="1" data-status="available"
-      data-base-label="Parter, row 1, seat 2, 50.00 CZK"
+      data-base-label="Parter, row 1, seat 2, 50 CZK"
       fill="#ff0000"
-      aria-label="Parter, row 1, seat 2, 50.00 CZK, available"
+      aria-label="Parter, row 1, seat 2, 50 CZK, available"
     /></svg>`;
     const conflictKeys = new Set(['P|1|2']);
     const catColorMap = new Map([[1, '#ff0000']]);
@@ -883,7 +883,7 @@ describe('clearConflictHighlight', () => {
 
     const el = div.querySelector('[data-seat-key="P|1|2"]') as SVGCircleElement;
     expect(el.getAttribute('aria-label')).toBe(
-      'Parter, row 1, seat 2, 50.00 CZK, available, selected',
+      'Parter, row 1, seat 2, 50 CZK, available, selected',
     );
   });
 
@@ -891,14 +891,14 @@ describe('clearConflictHighlight', () => {
     const div = document.createElement('div');
     div.innerHTML = `<svg><circle
       data-seat-key="P|1|1" data-cat="1" data-status="available"
-      data-base-label="Parter, row 1, seat 1, 50.00 CZK"
+      data-base-label="Parter, row 1, seat 1, 50 CZK"
       fill="#ff0000"
-      aria-label="Parter, row 1, seat 1, 50.00 CZK, available"
+      aria-label="Parter, row 1, seat 1, 50 CZK, available"
     /></svg>`;
     applyConflictHighlight(div, new Set(['P|1|1']));
     const el = div.querySelector('[data-seat-key="P|1|1"]') as SVGCircleElement;
     // Should be built from data-base-label, not regex over the live aria-label.
-    expect(el.getAttribute('aria-label')).toBe('Parter, row 1, seat 1, 50.00 CZK, conflict — not available');
+    expect(el.getAttribute('aria-label')).toBe('Parter, row 1, seat 1, 50 CZK, conflict — not available');
   });
 });
 
@@ -958,7 +958,7 @@ describe('buildSeatMapSVG — GA polygons on the same hall map (AB-40D)', () => 
     expect(svg).toContain('120 places');
     // Price is derived from price_amount / 100 by buildPriceLabel when
     // price_hint is not set on the CategoryPrice.
-    expect(svg).toContain('45.00 EUR');
+    expect(svg).toContain('45 EUR');
   });
 
   it('labels the GA area with the session tier name, not the plan category name', () => {

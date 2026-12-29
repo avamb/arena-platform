@@ -23,7 +23,7 @@ describe('status-only', () => {
     expect(reloads).toHaveLength(2);
     for (const reload of reloads) expect(reload).toContain('!statusOnly &&');
     // The other caller of the feed is handleDone, which gets no button.
-    expect(widgetSource).toContain("onDone={!statusOnly && orderStatus.status === 'paid' ? handleDone : undefined}");
+    expect(widgetSource).toContain("onDone={!statusOnly && (orderStatus.status === 'paid' || restoredPaid) ? handleDone : undefined}");
   });
 
   it('hands out no way back to the picker', () => {

@@ -478,16 +478,19 @@ export async function getCheckoutStatus(
   const res = opts.includePayment ? await fetch(url, { cache: 'no-store' }) : await fetch(url);
   if (!res.ok) throw await apiErrorFromResponse(res, 'getCheckoutStatus');
   const body = (await res.json()) as CheckoutStatusResponse;
-  // The platform now also answers needs_help / refunded (spec 62 P-16). This
-  // widget has no screen for them: keep its earlier behaviour, where an order
-  // parked for review kept spinning and a refunded one showed the generic
-  // final screen. One needs_help has a screen of its own: a payment that came
-  // after the date was cancelled is final, so it must not spin. cancelled is kept as it is: it is final, and the host page
-  // gets it as the reason of arena:order_failed. Pages that render the other
-  // states read the raw status.
+  // The platform also answers needs_help / refunded (spec 62 P-16). An order
+  // parked for review stays pending, so it is asked again; under_review gives
+  // it a calm panel on the status view. A refunded one shows the generic final
+  // screen. One needs_help has a screen of its own: a payment that came after
+  // the date was cancelled is final. cancelled is kept as it is: it is final,
+  // and the host page gets it as the reason of arena:order_failed. Pages that
+  // render the other states read the raw status.
   const raw = body.status as string;
-  if (raw === 'needs_help') body.status = body.late_payment === 'organizer_decides' ? 'date_cancelled' : 'pending';
-  else if (raw === 'refunded') body.status = 'failed';
+  if (raw === 'needs_help') {
+    const dateGone = body.late_payment === 'organizer_decides';
+    body.status = dateGone ? 'date_cancelled' : 'pending';
+    if (!dateGone) body.under_review = true;
+  } else if (raw === 'refunded') body.status = 'failed';
   return body;
 }
 

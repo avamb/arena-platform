@@ -1,3 +1,9 @@
+<script module lang="ts">
+  // "Invite a friend" is on the paid view only: it comes with this chunk, so
+  // the main bundle does not carry it (OrderStatus draws it in its own place).
+  export { default as ReferralInvite } from '../ReferralInvite.svelte';
+</script>
+
 <script lang="ts">
   /**
    * ThankYouBlocks - everything under a paid order: share, follow, promo,
@@ -40,11 +46,15 @@
     shareTarget(event?.page_url, typeof window === 'undefined' ? null : window.location),
   );
 
+  // By value: a new status answer brings an equal event as another object, and
+  // that must not cancel the two reads below.
+  const currentId = $derived(event?.id ?? null);
+
   let loadedFor = '';
   $effect(() => {
     const token = feedToken;
     const base = apiBase;
-    const eventId = event?.id ?? null;
+    const eventId = currentId;
     if (!token) return;
     const key = `${token}|${base}|${eventId ?? ''}`;
     if (key === loadedFor) return;

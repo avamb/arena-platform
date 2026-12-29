@@ -475,8 +475,14 @@ export interface CheckoutStatusResponse {
   payment?: PaymentBlock | null;
   items: CheckoutStatusItem[];
   tickets: CheckoutStatusTicketItem[];
+  /** What the order is for; absent when the session is gone or on an older platform. */
+  event?: { event_id: string; session_id: string; name: string } | null;
   /** The mailing subscription the thank-you page may offer; null or absent when none. */
   marketing_offer?: { org_name: string; text_version: string } | null;
+  /** Masked buyer address (a•••@gmail.com) the ticket letter is queued for or was sent to; null or absent: say nothing about a letter. */
+  tickets_email?: string | null;
+  /** Set by getCheckoutStatus when the platform answered needs_help (status itself reads pending). */
+  under_review?: boolean;
 }
 
 /** Response from POST /v1/public/checkout/{token}/recover. */
@@ -770,20 +776,22 @@ export function buildQuotePayload(
  * Format an integer amount (smallest currency unit) as a human-readable price.
  *
  * Assumes 2 decimal places for all supported currencies (kopecks, cents, etc.).
- * Falls back to a plain integer string when the currency is unknown/empty.
+ * A whole amount has no decimals ("€10"), an amount with a fraction has two
+ * ("€10.10", "€0.10"). Falls back to a plain integer string when the currency
+ * is unknown/empty. `locale` is optional; undefined uses the host locale.
  */
-export function formatPrice(amountSmallest: number, currency: string): string {
+export function formatPrice(amountSmallest: number, currency: string, locale?: string): string {
   if (!currency) return String(amountSmallest);
+  const digits = amountSmallest % 100 === 0 ? 0 : 2;
   try {
-    const amount = amountSmallest / 100;
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat(locale, {
       style: 'currency',
       currency: currency.toUpperCase(),
-      minimumFractionDigits: 0,
+      minimumFractionDigits: digits,
       maximumFractionDigits: 2,
-    }).format(amount);
+    }).format(amountSmallest / 100);
   } catch {
-    return `${(amountSmallest / 100).toFixed(2)} ${currency.toUpperCase()}`;
+    return `${(amountSmallest / 100).toFixed(digits)} ${currency.toUpperCase()}`;
   }
 }
 

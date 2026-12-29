@@ -785,6 +785,8 @@ Public page materials, seller block, terms, consent, statistics beacon, widget l
 * A hidden public phone (public_contact.phone_hidden) is honored by every buyer-facing reader: seller block, sale terms, move/cancel letters
 * The widget asks for an unread order status again (statusRetry) and sends the shown total as expected_total; only the root component is compiled with customElement
 * The widget shows a final screen for needs_help with late_payment organizer_decides (its status date_cancelled), other needs_help stays pending
+* A paid order survives a reload for one hour in this tab (arena_paid_order, sessionStorage); a restored one sends arena:order_restored, never order_paid; tickets_email is masked and only for a queued letter
+* Every widget amount follows the formatPrice rule: whole without decimals, a fraction with two
 
 ### [Posters, formatted text and the Telegram mini app](docs/agents/posters-rich-text-miniapp.md)
 

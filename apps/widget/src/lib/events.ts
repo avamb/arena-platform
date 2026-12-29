@@ -65,6 +65,14 @@ export const ARENA_EVENTS = {
   ORDER_PAID: 'arena:order_paid',
 
   /**
+   * Fired once per page load when the widget shows the confirmation of an order
+   * paid earlier in this tab again (a reload within an hour, or of the address
+   * with its checkout_token). It is NOT a new purchase (`arena:order_paid` is
+   * not repeated): use it for the page layout, never for purchase analytics.
+   */
+  ORDER_RESTORED: 'arena:order_restored',
+
+  /**
    * Fired when the widget polls order status and receives `status: "failed"`
    * or `status: "expired"`.
    */
@@ -139,6 +147,14 @@ export interface ArenaOrderPaidDetail {
   currency: string | null;
 }
 
+/** Detail payload for `arena:order_restored`. */
+export interface ArenaOrderRestoredDetail {
+  /** Checkout token of the order paid earlier in this tab. */
+  checkoutToken: string;
+  /** Order number, or `null` when the platform did not send one. */
+  orderRef: string | null;
+}
+
 /** Detail payload for `arena:order_failed`. */
 export interface ArenaOrderFailedDetail {
   /** Opaque checkout token, if one was established before the failure. */
@@ -188,6 +204,7 @@ export type ArenaEventDetailMap = {
   'arena:seat_released': ArenaSeatReleasedDetail;
   'arena:payment_started': ArenaPaymentStartedDetail;
   'arena:order_paid': ArenaOrderPaidDetail;
+  'arena:order_restored': ArenaOrderRestoredDetail;
   'arena:order_failed': ArenaOrderFailedDetail;
   'arena:cart_opened': ArenaCartOpenedDetail;
   'arena:recovery': ArenaRecoveryDetail;
