@@ -332,7 +332,7 @@ export function buildCartFromSelection({
   for (const tier of session.tiers) {
     const qty = gaQuantities.get(tier.id) ?? 0;
     if (qty > 0) {
-      lines.push(buildGaLine(tier.id, tier.id, tier.name, qty, tier.price_amount, tier.currency));
+      lines.push(buildGaLine(tier.id, tier.id, tier.name, qty, tier.current_price ?? tier.price_amount, tier.currency));
     }
   }
   return { ...emptyCart(), lines };
@@ -523,7 +523,7 @@ export function identifyGaAreas(
       polygon: cat.polygon,
       tierId: cp.tier_id,
       tierName: cp.tier_name || cat.name,
-      priceAmount: cp.price_amount ?? 0,
+      priceAmount: cp.current_price ?? cp.price_amount ?? 0,
       currency: cp.currency ?? '',
     });
   }

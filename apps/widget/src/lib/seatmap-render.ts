@@ -32,8 +32,12 @@ import { sanitizeDecorSvg } from './svg-sanitize.js';
  * Build a human-readable price label for an aria-label from a seat category.
  *
  * Priority:
- *   1. `price_hint` + `currency_hint` (e.g. "22.00 EUR")
- *   2. `price_amount / 100` + `currency`  (e.g. "50 CZK", "12.50 CZK")
+ *   1. The session's own price: `current_price` (the scheduled price charged
+ *      now), else `price_amount`, divided by 100, + `currency`
+ *      (e.g. "50 CZK", "12.50 CZK").
+ *   2. Only without that: `price_hint` + `currency_hint` (e.g. "22.00 EUR").
+ *      The hint is the plan author's note and may be older than the session's
+ *      tier price, so it never wins over the session's price.
  *   3. Empty string when no price info is available.
  *
  * The returned string uses only ASCII-safe characters so it is safe to embed
@@ -46,13 +50,14 @@ export function buildPriceLabel(
 ): string {
   const cp = categoryPrices.find((c) => c.index === categoryIndex);
   if (!cp) return '';
+  const sessionPrice = cp.current_price ?? cp.price_amount;
+  if (typeof sessionPrice === 'number' && cp.currency) {
+    // The money rule of formatPrice: a whole amount has no decimals.
+    const amount = (sessionPrice / 100).toFixed(sessionPrice % 100 === 0 ? 0 : 2);
+    return `${amount} ${cp.currency}`;
+  }
   if (cp.price_hint && cp.currency_hint) {
     return `${cp.price_hint} ${cp.currency_hint}`;
-  }
-  if (cp.price_amount !== undefined && cp.currency) {
-    // The money rule of formatPrice: a whole amount has no decimals.
-    const amount = (cp.price_amount / 100).toFixed(cp.price_amount % 100 === 0 ? 0 : 2);
-    return `${amount} ${cp.currency}`;
   }
   return '';
 }

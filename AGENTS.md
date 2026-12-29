@@ -787,6 +787,7 @@ Public page materials, seller block, terms, consent, statistics beacon, widget l
 * The widget shows a final screen for needs_help with late_payment organizer_decides (its status date_cancelled), other needs_help stays pending
 * A paid order survives a reload for one hour in this tab (arena_paid_order, sessionStorage); a restored one sends arena:order_restored, never order_paid; tickets_email is masked and only for a queued letter
 * Every widget amount follows the formatPrice rule: whole without decimals, a fraction with two
+* A category's price is current_price ?? price_amount everywhere, the plan's price_hint only without both
 
 ### [Posters, formatted text and the Telegram mini app](docs/agents/posters-rich-text-miniapp.md)
 
