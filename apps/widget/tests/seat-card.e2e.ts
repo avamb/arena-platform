@@ -54,7 +54,7 @@ function schema(): object {
     },
     category_prices: [
       { index: 0, name: 'Gold', color: '#D97706', price_hint: '30.00', currency_hint: 'EUR', pricing_mode: 'fixed', price_amount: 3000, currency: 'EUR' },
-      { index: 1, name: 'Silver', color: '#4F46E5', price_hint: '22.00', currency_hint: 'EUR', pricing_mode: 'fixed', price_amount: 2200, currency: 'EUR' },
+      { index: 1, name: 'Silver', color: '#4F46E5', price_hint: '22.00', currency_hint: 'EUR', pricing_mode: 'fixed', price_amount: 2200, current_price: 1900, currency: 'EUR' },
     ],
   };
 }
@@ -100,7 +100,8 @@ test.describe('Seat card (mouse)', () => {
     await expect(card(page)).toHaveAttribute('role', 'tooltip');
     await expect(card(page)).toContainText('Sector Parter · Row B · Seat 2');
     await expect(card(page)).toContainText('Silver');
-    await expect(card(page)).toContainText('22.00 EUR');
+    // The scheduled price charged now, not the base price or the plan's hint.
+    await expect(card(page)).toContainText('19 EUR');
     await shot(page, 'card-widget.png');
     // Hover only informs.
     await expect(selected(page)).toHaveCount(0);

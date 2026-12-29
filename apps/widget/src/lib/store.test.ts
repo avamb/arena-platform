@@ -441,6 +441,15 @@ describe('buildCartFromSelection', () => {
     expect(cart.lines[0]!.quantity).toBe(3);
   });
 
+  it('prices a GA line at the scheduled price, as the card and the server do', () => {
+    const gaTier = { ...makeTier('tier-ga', 'GA Tier', 3000, 'EUR'), current_price: 2600 };
+    const cart = buildCartFromSelection(makeParams({
+      gaQuantities: new Map([['tier-ga', 2]]),
+      session: makeSession([gaTier]),
+    }));
+    expect(cart.lines[0]!.priceAmount).toBe(2600);
+  });
+
   it('builds mixed cart (seated + GA)', () => {
     const gaTier = makeTier('tier-ga', 'GA Tier', 200, 'USD');
     const cart = buildCartFromSelection(makeParams({
@@ -579,6 +588,17 @@ describe('identifyGaAreas', () => {
     expect(areas[0]!.priceAmount).toBe(1200);
     expect(areas[0]!.currency).toBe('EUR');
     expect(areas[0]!.polygon).toHaveLength(4);
+  });
+
+  it('takes priceAmount from current_price over price_amount', () => {
+    const geom = makeGeom([
+      { index: 1, name: 'Galerie', color: '#10b981', kind: 'general_admission', capacity: 100, polygon },
+    ]);
+    const cps: CategoryPrice[] = [
+      { index: 1, name: 'Galerie', color: '#10b981', tier_id: 'tier-galerie', price_amount: 3000, current_price: 2600, currency: 'EUR' },
+    ];
+    const areas = identifyGaAreas(geom, cps);
+    expect(areas[0]!.priceAmount).toBe(2600);
   });
 
   it('names the area after the session tier, and after the plan category without one', () => {

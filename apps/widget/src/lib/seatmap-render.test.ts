@@ -248,7 +248,7 @@ describe('buildPriceLabel', () => {
     expect(buildPriceLabel(2, cp)).toBe('12.50 CZK');
   });
 
-  it('prefers price_hint over price_amount when both present', () => {
+  it('prefers price_amount over price_hint when both present', () => {
     const cp: CategoryPrice[] = [
       {
         index: 1,
@@ -256,11 +256,32 @@ describe('buildPriceLabel', () => {
         color: '#f00',
         price_hint: '22.00',
         currency_hint: 'EUR',
-        price_amount: 2200,
+        price_amount: 3000,
         currency: 'EUR',
       },
     ];
-    expect(buildPriceLabel(1, cp)).toBe('22.00 EUR');
+    expect(buildPriceLabel(1, cp)).toBe('30 EUR');
+  });
+
+  it('uses current_price over price_amount when both present', () => {
+    const cp: CategoryPrice[] = [
+      { index: 1, name: 'Parter', color: '#f00', price_amount: 3000, current_price: 2600, currency: 'EUR' },
+    ];
+    expect(buildPriceLabel(1, cp)).toBe('26 EUR');
+  });
+
+  it('shows a current_price above the base price as the higher price', () => {
+    const cp: CategoryPrice[] = [
+      { index: 1, name: 'Parter', color: '#f00', price_amount: 3000, current_price: 3500, currency: 'EUR' },
+    ];
+    expect(buildPriceLabel(1, cp)).toBe('35 EUR');
+  });
+
+  it('shows a current_price of 0 as 0 EUR', () => {
+    const cp: CategoryPrice[] = [
+      { index: 1, name: 'Parter', color: '#f00', price_amount: 3000, current_price: 0, currency: 'EUR' },
+    ];
+    expect(buildPriceLabel(1, cp)).toBe('0 EUR');
   });
 
   it('returns empty string when price_amount present but currency absent', () => {
@@ -468,6 +489,16 @@ describe('buildSeatMapSVG', () => {
     const svg = buildSeatMapSVG(makeGeometry(), categoryPrices, {});
     // Parter / Row 1 / seat 1 / 50 CZK / available
     expect(svg).toContain('Parter, row 1, seat 1, 50 CZK, available');
+  });
+
+  it('seat aria-label carries the current_price, not the base price', () => {
+    const geo = makeGeometry();
+    const cpCurrent: CategoryPrice[] = [
+      { index: 1, name: 'Parter', color: '#ff0000', price_amount: 5000, current_price: 4200, currency: 'CZK' },
+    ];
+    const svg = buildSeatMapSVG(geo, cpCurrent, {});
+    expect(svg).toContain('Parter, row 1, seat 1, 42 CZK, available');
+    expect(svg).not.toContain('50 CZK');
   });
 
   it('seat aria-label uses price_hint when available', () => {

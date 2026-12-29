@@ -310,7 +310,7 @@ test.describe('WID-R4: roving tabindex + live seat labels', () => {
     // Label should include section, row, seat, price, and status.
     expect(firstSeatLabel).toBeTruthy();
     expect(firstSeatLabel).toContain('Parter');
-    expect(firstSeatLabel).toContain('22.00 EUR');
+    expect(firstSeatLabel).toContain('22 EUR');
     expect(firstSeatLabel).toContain('available');
   });
 
