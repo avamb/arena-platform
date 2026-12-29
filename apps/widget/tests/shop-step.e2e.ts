@@ -68,7 +68,7 @@ test('shows products before the cart and uses the quote total on the pay button'
   await shop.getByRole('button', { name: 'Continue', exact: true }).click();
   const cart = widget.getByRole('dialog', { name: 'Your cart' });
   await expect(cart.getByRole('listitem').filter({ hasText: 'Souvenir · Blue' })).toContainText('× 1');
-  await expect(cart.getByRole('listitem').filter({ hasText: 'Souvenir · Blue' })).toContainText('€12');
+  await expect(cart.getByRole('listitem').filter({ hasText: 'Souvenir · Blue' })).toContainText('€12.00');
   await expect(cart.getByText('€34.56')).toBeVisible();
   expect(quotes.find((quote) => quote.shop_items)).toMatchObject({ shop_items: [chosen], age_confirmed: true });
   await cart.getByRole('button', { name: 'Continue to payment', exact: true }).click();
@@ -86,7 +86,7 @@ for (const state of ['closed', 'sold out', 'expired']) {
     await expect(widget.getByRole('heading', { name: 'Add to your order' })).toHaveCount(0);
     const cart = widget.getByRole('dialog', { name: 'Your cart' });
     await cart.getByRole('button', { name: 'Continue to payment', exact: true }).click();
-    await expect(cart.getByRole('button', { name: 'Pay €20' })).toBeVisible();
+    await expect(cart.getByRole('button', { name: 'Pay €20.00' })).toBeVisible();
   });
 }
 
@@ -135,7 +135,7 @@ test('keeps quantities and the buyer form after a PUT shortage and retries with 
   const cart = widget.getByRole('dialog', { name: 'Your cart' });
   await cart.getByRole('button', { name: 'Continue to payment', exact: true }).click();
   await cart.getByRole('textbox', { name: /email/i }).fill('buyer@example.test');
-  await cart.getByRole('button', { name: 'Pay €32' }).click();
+  await cart.getByRole('button', { name: 'Pay €32.00' }).click();
   await expect(qty).toHaveValue('1');
   await shop.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(qty).toHaveAttribute('max', '0');
@@ -147,7 +147,7 @@ test('keeps quantities and the buyer form after a PUT shortage and retries with 
   await expect(shop.getByRole('checkbox')).toBeChecked();
   await shop.getByRole('button', { name: 'Remove Souvenir Blue' }).click();
   await shop.getByRole('button', { name: 'Continue', exact: true }).click();
-  await expect(cart.getByRole('button', { name: 'Pay €21' })).toBeVisible();
+  await expect(cart.getByRole('button', { name: 'Pay €21.00' })).toBeVisible();
   await expect(cart.getByRole('textbox', { name: /email/i })).toHaveValue('buyer@example.test');
   expect(replacements).toMatchObject([
     { shop_items: [chosen], age_confirmed: true, lines_version: 3 },
@@ -198,7 +198,7 @@ test('shows a zero-price product and explains the free mixed cart refusal at sta
   await shop.getByRole('spinbutton', { name: 'Souvenir Blue' }).fill('1');
   await shop.getByRole('button', { name: 'Continue', exact: true }).click();
   const cart = widget.getByRole('dialog', { name: 'Your cart' });
-  await expect(cart.getByRole('listitem').filter({ hasText: 'Souvenir · Blue' })).toContainText('€0');
+  await expect(cart.getByRole('listitem').filter({ hasText: 'Souvenir · Blue' })).toContainText('€0.00');
   await cart.getByRole('button', { name: 'Continue to payment', exact: true }).click();
   await cart.getByRole('textbox', { name: /email/i }).fill('buyer@example.test');
   await cart.getByRole('button', { name: 'Continue to payment', exact: true }).click();
@@ -234,7 +234,7 @@ test('asks for the minimum age from the quote refusal and sends the confirmation
   await expect(next).toBeDisabled();
   await shop.getByRole('checkbox', { name: 'I am at least 21 years old' }).check();
   await next.click();
-  await expect(widget.getByRole('dialog', { name: 'Your cart' }).getByText('€32')).toBeVisible();
+  await expect(widget.getByRole('dialog', { name: 'Your cart' }).getByText('€32.00')).toBeVisible();
 });
 
 test('sets Hebrew reading direction on the product step', async ({ page }, testInfo) => {

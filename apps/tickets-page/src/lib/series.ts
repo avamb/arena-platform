@@ -46,21 +46,20 @@ function plural(forms: PluralForms, n: number, locale: PageLocale): string {
   return (forms[category] ?? forms.other).replace('{n}', String(n));
 }
 
-/** "from 39 € " — one price in its currency, formatted for the locale; a
- * whole amount has no decimals. An unknown currency code is printed as is. */
+/** Localized starting price with two decimals, including whole amounts.
+ * An unknown currency code is printed as is. */
 export function formatPriceFrom(amount: number, currency: string, locale: PageLocale): string {
   const tag = intlLocale(locale);
-  const whole = Number.isInteger(amount);
   let money: string;
   try {
     money = new Intl.NumberFormat(tag, {
       style: 'currency',
       currency,
-      minimumFractionDigits: whole ? 0 : 2,
-      maximumFractionDigits: whole ? 0 : 2,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
     }).format(amount);
   } catch {
-    money = `${amount} ${currency}`;
+    money = `${amount.toFixed(2)} ${currency}`;
   }
   return t(locale).seriesFrom.replace('{price}', money);
 }

@@ -31,6 +31,7 @@
 
   interface Props {
     status: CheckoutStatusResponse;
+    buyerEmail?: string;
     locale?: string;
     /** ISO-8601 expires_at from order-status response for hold countdown (WID-T3). */
     expiresAt?: string | null;
@@ -84,6 +85,7 @@
 
   const {
     status,
+    buyerEmail = '',
     locale = 'en',
     expiresAt = null,
     onRecover,
@@ -268,6 +270,10 @@
           <span class="label">{t.order_ref_label}:</span>
           <span class="value" data-testid="order-ref">{status.order_number}</span>
         </p>
+      {/if}
+
+      {#if status.ticket_email_masked && status.tickets?.length}
+        <p data-testid="tickets-sent">{t.tickets_sent} <bdi dir="ltr">{buyerEmail || status.ticket_email_masked}</bdi></p>
       {/if}
 
       {#if status.tickets && status.tickets.length > 0}

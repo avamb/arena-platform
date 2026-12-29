@@ -87,7 +87,7 @@ export function formatMarketingDiscount(d: MarketingDiscount | null | undefined,
   if (d.type === 'percent') return `${d.value} %`;
   if (d.type === 'fixed_amount' && d.currency) {
     try {
-      return new Intl.NumberFormat(locale || 'en', { style: 'currency', currency: d.currency }).format(d.value / 100);
+      return new Intl.NumberFormat(locale || 'en', { style: 'currency', currency: d.currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(d.value / 100);
     } catch {
       return `${(d.value / 100).toFixed(2)} ${d.currency}`;
     }

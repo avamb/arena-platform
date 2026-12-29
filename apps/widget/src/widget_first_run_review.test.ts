@@ -18,12 +18,19 @@ describe('cart bar with a platform quote (promo or mailing tick)', () => {
   it('shows the quoted total and fee, not subtotal + fee', () => {
     // 50.00 - 10.00 discount, fee 0.40 on the discounted base
     const html = bar({ total: 4040, fee: 40, currency: 'EUR' });
-    expect(html).toContain('€40.4<');
-    expect(html).toContain('€0.4<');
-    expect(html).not.toContain('€50.5<');
+    expect(html).toContain('€40.40<');
+    expect(html).toContain('€0.40<');
+    expect(html).not.toContain('€50.50<');
   });
   it('without a quote it is subtotal + fee as before', () => {
-    expect(bar(null)).toContain('€50.5<');
+    expect(bar(null)).toContain('€50.50<');
+  });
+  it('shows two €5 tickets with a one percent fee', () => {
+    const html = render(MiniCart, {
+      props: { lines: [{ ...line, priceAmount: 500 }], locale: 'en', onOpen: () => {}, cta: 'Pay', serviceFeePercent: '1.00' },
+    }).body;
+    expect(html).toContain('€10.10<');
+    expect(html).toContain('€0.10<');
   });
   it('the widget lifts the quote of the sheet into both bars', () => {
     expect(widgetSource.match(/quote=\{miniQuote\}/g)?.length).toBe(2);
@@ -32,14 +39,18 @@ describe('cart bar with a platform quote (promo or mailing tick)', () => {
 });
 
 const tier = { id: 't1', name: 'Parterre', currency: 'EUR', price_amount: 2500, current_price: 2500, pricing_mode: 'fixed' };
-function legend(fee: string | undefined, locale = 'en'): string {
-  const session = { id: 's1', schema_url: 'x.svg', tiers: [tier], service_fee_percent: fee, start_at: '2026-12-19T17:00:00Z' };
+function legend(fee: string | undefined, locale = 'en', current_price = 2500): string {
+  const session = { id: 's1', schema_url: 'x.svg', tiers: [{ ...tier, current_price }], service_fee_percent: fee, start_at: '2026-12-19T17:00:00Z' };
   return render(SessionList, {
     props: { sessions: [session], selectedSession: session, onSelectSession: () => {}, locale, tierColors: new Map([['t1', '#f00']]) },
   }).body;
 }
 
 describe('seated legend names the service fee', () => {
+  it('keeps cents and whole amounts', () => {
+    expect(legend('1.00', 'en', 505)).toContain('5.05 EUR');
+    expect(legend('1.00')).toContain('25.00 EUR');
+  });
   it('adds one line when the session has a charge', () => {
     const html = legend('1.50');
     expect(html).toContain('legend-fee-note');

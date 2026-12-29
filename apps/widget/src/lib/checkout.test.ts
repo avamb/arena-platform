@@ -377,7 +377,7 @@ describe('formatPrice', () => {
 
   test('formats cents as dollars', () => {
     const result = formatPrice(1500, 'USD');
-    expect(result).toContain('15');
+    expect(result).toContain('15.00');
   });
 
   test('zero amount', () => {
@@ -385,8 +385,8 @@ describe('formatPrice', () => {
     expect(result).toContain('0');
   });
 
-  test('empty currency → raw integer string', () => {
-    expect(formatPrice(500, '')).toBe('500');
+  test('empty currency still displays major units', () => {
+    expect(formatPrice(500, '')).toBe('5.00');
   });
 });
 

@@ -34,6 +34,7 @@
   import { parseLocale, parseFeedToken, parseSessionId, isRtlLocale } from './utils.js';
   import { fetchFeedEvent, fetchFeedEvents, postCheckoutStart, postCheckoutQuote, postCheckoutPaymentInfo, getCheckoutStatus, postCheckoutRecover, postCheckoutPrepare, postCheckoutBuyer, postCheckoutCancel, ApiError } from './api.js';
   import type { FeedSession, FeedEvent, Geometry, CategoryPrice, SeatStatusValue } from './types.js';
+  import { paidReceipt } from './lib/paidReceipt.js';
   import { emptyBuyerDraft } from './lib/checkout.js';
   import { cancelledNoticeText } from './lib/session-label.js';
   import type { BuyerFormValues, CheckoutPreparePayload, CheckoutQuotePayload, CheckoutStartPayload, CheckoutQuoteResponse, CheckoutShopItemsResponse, PublicShopItem } from './lib/checkout.js';
@@ -242,10 +243,12 @@
    * legacy unscoped key.
    */
   const tokenScope = $derived(normEventId || normSessionId || '');
+  const receipt = $derived(statusOnly ? null : paidReceipt(normFeedToken, normEventId, normSessionId));
 
   // The tab's copy (sessionStorage) and a time-limited copy for a new tab
   // (localStorage, same key): a closed tab must not lose an unpaid order.
   function rememberCheckoutToken(token: string): void {
+    receipt?.clear();
     saveCheckoutToken(token, undefined, tokenScope);
     saveDurableCheckoutToken(token, normFeedToken, tokenScope);
   }
@@ -500,6 +503,21 @@
   // ── Checkout state─────────────────────────────────────────────────────────
 
   let checkoutToken = $state<string | null>(null);
+  let orderBuyer = $state<{ token: string; email: string } | null>(null);
+  let bankToken: string | null = null;
+
+  function removeBankToken(): void {
+    if (!bankToken || getCheckoutTokenFromSearch(location.search) !== bankToken) return;
+    const url = new URL(location.href);
+    url.searchParams.delete('checkout_token');
+    try { history.replaceState(history.state, '', url); } catch { /* embedded page */ }
+  }
+
+  function useRecoveredToken(previous: string, token: string): void {
+    if (orderBuyer?.token === previous) orderBuyer.token = token;
+    checkoutToken = token;
+    rememberCheckoutToken(token);
+  }
   /**
    * ISO-8601 expiry from the last successful postCheckoutStart or
    * postCheckoutRecover response.  Used to drive the hold countdown timer
@@ -1249,6 +1267,7 @@
 
     // Check for checkout_token in URL or sessionStorage first.
     const urlToken = getCheckoutTokenFromSearch(window.location.search);
+    bankToken = urlToken;
     const storedToken = restoreCheckoutToken(undefined, tokenScope);
     const resumeToken = urlToken ?? storedToken;
 
@@ -1272,9 +1291,19 @@
       return;
     }
 
-    // Load real event data from the public feed API.
-    void resolveAndLoadFromFeed(normFeedToken);
+    restoreReceiptOrSelect();
   });
+
+  function restoreReceiptOrSelect(): void {
+    const token = receipt?.restore();
+    if (token) {
+      checkoutToken = token;
+      stage = 'order-status';
+      void loadOrderStatus(token, false, false, true);
+      return;
+    }
+    void resolveAndLoadFromFeed(normFeedToken);
+  }
 
   /**
    * Resolve which event to load and populate `event` / `selectedSession`.
@@ -1678,10 +1707,11 @@
     promoCtl.cancelPending();
     checkoutSubmitting = true;
     checkoutError = null;
+    const email = values.email.trim();
     const outcome = await preparedCtl.pay({
       plain: prepareWanted && values.marketingAccepted !== true,
       cartKey,
-      email: values.email.trim(),
+      email,
       body: buildBuyerPayload(
         values,
         session.buyer_fields as import('./lib/checkout.js').BuyerFieldConfig[],
@@ -1707,6 +1737,7 @@
     preparedCtl.consume(p.token);
     consumingPrepared = false;
     rememberCheckoutToken(p.token);
+    orderBuyer = { token: p.token, email };
     checkoutToken = p.token;
     holdExpiresAt = outcome.attach?.expires_at ?? p.expiresAt;
     noteOrderExpiry(holdExpiresAt);
@@ -1758,6 +1789,7 @@
 
   async function handleCheckout(values: BuyerFormValues): Promise<void> {
     if (!selectedSession || !normFeedToken || shopPricePending || shopLocked || shopStepOffers) return;
+    receipt?.clear();
     // The total on the button at the press, whatever changes while it is sent.
     const agreedTotal = expectedTotal;
     // The cart the request is about; the buyer may change it before the answer.
@@ -1844,6 +1876,7 @@
       sendInitiateCheckout();
       if (await leftOrderSettled(payload)) return;
       const response = await postCheckoutStart(normFeedToken, payload, resolvedApiBase, startAttempts);
+      orderBuyer = { token: response.checkout_token, email: payload.buyer?.email ?? '' };
       // The checkout started: the next cart is a new one for AddToCart.
       addToCartScheduler.cancel();
       addToCart = initialAddToCartState();
@@ -2025,7 +2058,7 @@
    * @param fromBank The address carried the token, i.e. the buyer returned from
    *                 a bank's own page.
    */
-  async function loadOrderStatus(token: string, resume = false, fromBank = false): Promise<void> {
+  async function loadOrderStatus(token: string, resume = false, fromBank = false, restoring = false): Promise<void> {
     statusBusy = true;
     // Nothing is known about the order: keep the token and ask again. The view
     // says "checking" and has no way to a new order, however long it takes: the
@@ -2034,7 +2067,7 @@
       orderStatus = null;
       statusRetry = {
         failures: (statusRetry?.failures ?? 0) + 1,
-        run: () => void loadOrderStatus(token, resume, fromBank),
+        run: () => void loadOrderStatus(token, resume, fromBank, restoring),
       };
     };
     try {
@@ -2045,6 +2078,10 @@
       );
       // The buyer left this order while it was being read.
       if (checkoutToken !== token) return;
+      if (restoring && read.status !== 'paid') {
+        handleDone();
+        return;
+      }
       orderStatus = read;
       statusRetry = null;
       // WID-T3: use server-side expires_at from order-status to drive countdown.
@@ -2077,17 +2114,24 @@
       // is only there to resume an UNFINISHED checkout; left in place after
       // 'paid' it made every other event page opened in the same tab show
       // the old order instead of the ticket picker, so a buyer could not buy
-      // a second master class (first production events, 2026-09-20). The
-      // return page itself keeps working: its token is in the URL.
+      // a second master class (first production events, 2026-09-20).
+      // Keep the bank URL until the tab can read back its paid receipt.
       if (status === 'paid' || status === 'failed' || status === 'expired' || status === 'cancelled' || status === 'date_cancelled') {
-        forgetCheckoutToken(token);
+        if (!restoring) forgetCheckoutToken(token);
       }
       if (status === 'paid') {
+        const alreadyPaid = restoring || receipt?.matches(token);
+        if (!restoring && receipt?.save(token)) removeBankToken();
         // The hold became the order: its key is of no use any more.
         holdCtl?.forget();
         // The status can be read again (polling, a reload of the view): the
         // host page hears about a paid order once.
-        if (announceOnce(`paid:${token}`)) dispatchWidgetEvent(host, ARENA_EVENTS.ORDER_PAID, {
+        if (!announceOnce(`paid:${token}`)) return;
+        if (alreadyPaid) {
+          host.dispatchEvent(new CustomEvent('arena:receipt_restored'));
+          return;
+        }
+        dispatchWidgetEvent(host, ARENA_EVENTS.ORDER_PAID, {
           checkoutToken: token,
           // The order number of the ticket e-mail and the PDF.
           orderRef: orderStatus.order_number != null ? String(orderStatus.order_number) : null,
@@ -2107,6 +2151,10 @@
         return;
       }
       const apiErr = err as ApiError;
+      if (restoring) {
+        handleDone();
+        return;
+      }
       if (apiErr?.status === 401) {
         // WID-T3: Token may have expired — attempt silent recovery without page reload.
         try {
@@ -2114,8 +2162,7 @@
           if (checkoutToken !== token) return;
           holdExpiresAt = recovered.expires_at;
           const newToken = recovered.checkout_token;
-          checkoutToken = newToken;
-          rememberCheckoutToken(newToken);
+          useRecoveredToken(token, newToken);
           dispatchWidgetEvent(host, ARENA_EVENTS.RECOVERY, {
             checkoutToken: newToken,
             expiresAt: recovered.expires_at,
@@ -2162,6 +2209,34 @@
     }
   }
 
+  // Issuance and mail acceptance can finish after the payment. Refresh the
+  // panel quietly, without replaying purchase events or hiding a usable PDF.
+  const receiptReads = new Map<string, number>();
+  $effect(() => {
+    const token = checkoutToken;
+    if (!token || stage !== 'order-status' || orderStatus?.status !== 'paid' || orderStatus.ticket_email_masked) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async (): Promise<void> => {
+      receiptReads.set(token, (receiptReads.get(token) ?? 0) + 1);
+      try {
+        const next = await withTimeout(STATUS_READ_TIMEOUT_MS, () => getCheckoutStatus(token, resolvedApiBase));
+        if (!active || checkoutToken !== token || next.status !== 'paid') return;
+        if (next.ticket_email_masked || next.tickets?.length > (orderStatus?.tickets?.length ?? 0)) {
+          orderStatus = next;
+          return;
+        }
+      } catch { /* keep the last confirmed result */ }
+      if (active) schedule();
+    };
+    const schedule = () => {
+      const reads = receiptReads.get(token) ?? 0;
+      if (reads < 4) timer = setTimeout(refresh, retryPauseMs(reads + 1));
+    };
+    schedule();
+    return () => { active = false; clearTimeout(timer); };
+  });
+
   // The next read after a lost answer: growing pauses, only while the page is
   // visible. A read in flight (also one the buyer asked for) stops the clock.
   $effect(() => {
@@ -2189,7 +2264,7 @@
     loading = false;
     if (verdict !== 'pending') {
       if (verdict === 'drop') clearDurableCheckoutToken(normFeedToken, tokenScope, undefined, token);
-      if (normFeedToken) void resolveAndLoadFromFeed(normFeedToken);
+      if (normFeedToken) restoreReceiptOrSelect();
       return;
     }
     // This tab's own copy only: the durable one keeps its first saved_at, so
@@ -2305,6 +2380,9 @@
     orderActionError = null;
     try {
       const recovered = await postCheckoutRecover(checkoutToken, resolvedApiBase);
+      if (recovered.checkout_token && recovered.checkout_token !== checkoutToken) {
+        useRecoveredToken(checkoutToken, recovered.checkout_token);
+      }
       // Update hold expiry with the fresh timestamp from recovery (WID-S1 fix #3).
       holdExpiresAt = recovered.expires_at;
       // WID-T2: notify host page that session was successfully recovered.
@@ -2499,6 +2577,10 @@
    * the seats just sold are not offered again.
    */
   function handleDone(): void {
+    removeBankToken();
+    orderBuyer = null;
+    receipt?.clear();
+    statusRetry = null;
     Object.assign(buyerDraft, emptyBuyerDraft());
     clearPaymentBlock();
     checkoutToken = null;
@@ -2538,6 +2620,7 @@
     <div class="arena-tickets-frame">
       <OrderStatus
         status={orderStatus}
+        buyerEmail={orderBuyer?.token === checkoutToken ? orderBuyer.email : ''}
         locale={normLocale}
         expiresAt={holdExpiresAt}
         onRecover={statusOnly ? undefined : handleRecover}

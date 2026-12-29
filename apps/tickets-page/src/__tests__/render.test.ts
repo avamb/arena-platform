@@ -138,6 +138,17 @@ describe('renderEvent', () => {
     expect(img?.src).toBe('https://example.com/poster.jpg');
   });
 
+  it('reveals the receipt on a multi-date event without a sale event', () => {
+    const container = freshContainer();
+    renderEvent(container, { ...sampleData, event: { ...sampleData.event, session_count: 3 } }, 'en',
+      { apiBase: '', resumingCheckout: false });
+    const widget = container.querySelector('arena-tickets')!;
+    widget.dispatchEvent(new CustomEvent('arena:receipt_restored'));
+    expect(container.querySelector('.asa-hero--paid')).not.toBeNull();
+    expect(widget.closest('[hidden]')).toBeNull();
+    expect(widget.closest('#asa-widget')).not.toBeNull();
+  });
+
   it('marks the hero paid on arena:order_paid: image and description are hidden by class, title and meta stay, widget scrolls into view', () => {
     const container = freshContainer();
     renderEvent(container, sampleData, 'en', { apiBase: '', resumingCheckout: false });
@@ -244,9 +255,9 @@ describe('renderEvent', () => {
     expect(back?.textContent).toContain('All dates');
   });
 
-  it('preserves the query string on the back link', () => {
+  it('preserves the query string except the checkout token on the back link', () => {
     const originalSearch = window.location.search;
-    window.history.replaceState(null, '', '/arenasoldout/summer-festival?lang=ru');
+    window.history.replaceState(null, '', '/arenasoldout/summer-festival?lang=ru&checkout_token=order');
     const container = freshContainer();
     renderEvent(container, sampleData, 'ru', { apiBase: '', resumingCheckout: false });
     const back = container.querySelector('a.asa-back-link') as HTMLAnchorElement | null;

@@ -8,11 +8,28 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { render } from 'svelte/server';
+import OrderStatus from './components/OrderStatus.svelte';
 import orderStatusSource from './components/OrderStatus.svelte?raw';
 import widgetSource from './ArenaTickets.svelte?raw';
 import { CHECKOUT_I18N, SUPPORTED_LOCALES } from './lib/checkout.js';
 
 describe('paid order panel', () => {
+  it('shows the in-memory address only when the server confirms sending', () => {
+    const show = (ticket_email_masked?: string) => render(OrderStatus, {
+      props: {
+        buyerEmail: 'alice@example.com',
+        status: {
+          status: 'paid', checkout_token: 'order', checkout_session_id: 'session',
+          items: [], tickets: [{ ticket_id: 'ticket' }], ticket_email_masked,
+        },
+      },
+    }).body;
+    expect(show('a•••@example.com')).toContain('alice@example.com');
+    expect(show()).not.toContain('alice@example.com');
+    for (const locale of SUPPORTED_LOCALES) expect(CHECKOUT_I18N[locale].tickets_sent).toBeTruthy();
+  });
+
   // The API returns pdf_url as a root-relative path. Resolved against the
   // PAGE origin it hit the hosted page's own router, which answered "event
   // not found" — so the buyer's download silently went nowhere.

@@ -4,7 +4,7 @@ The `<arena-tickets>` web component dispatches typed `CustomEvent`s at key
 purchase-cycle milestones so host pages can integrate with their own analytics
 or UX without reaching into the widget's internal Shadow DOM.
 
-All events are dispatched with `bubbles: true, composed: true` so they cross
+Except for `arena:receipt_restored`, events use `bubbles: true, composed: true` so they cross
 the Shadow DOM boundary and can be observed on the `<arena-tickets>` host
 element itself, or anywhere up the DOM tree including `document`.
 
@@ -35,8 +35,9 @@ element itself, or anywhere up the DOM tree including `document`.
 
   widget.addEventListener('arena:order_paid', (e) => {
     // e.detail: { checkoutToken, orderRef, totalMinorUnits, currency }
+    if (!e.detail.orderRef) return;
     analytics.track('purchase', {
-      transaction_id: e.detail.checkoutToken,
+      transaction_id: e.detail.orderRef,
       value: (e.detail.totalMinorUnits ?? 0) / 100,
       currency: e.detail.currency ?? 'EUR',
     });
@@ -97,7 +98,9 @@ Use this to fire a `begin_checkout` or equivalent analytics event.
 Fires when the widget polls `GET /checkout/{token}` and receives
 `status: "paid"`.  This is the reliable signal that the purchase completed.
 
-Use this to fire a `purchase` or `conversion` analytics event.
+Another tab or a browser with storage blocked can report the same payment
+again. Deduplicate purchases by `orderRef` in analytics. If it is missing,
+wait for reconciliation before counting the purchase.
 
 | Field              | Type             | Description                                         |
 |--------------------|------------------|-----------------------------------------------------|
@@ -105,6 +108,14 @@ Use this to fire a `purchase` or `conversion` analytics event.
 | `orderRef`         | `string \| null` | Human-readable order reference (e.g. `"ORD-12345"`) — may be `null` before reconciliation |
 | `totalMinorUnits`  | `number \| null` | Order total in minor currency units (e.g. 2200 = €22.00) |
 | `currency`         | `string \| null` | ISO 4217 currency code (e.g. `"EUR"`, `"CZK"`)     |
+
+---
+
+### `arena:receipt_restored`
+
+The widget confirmed a previously paid order with the server and is showing
+its receipt again. Listen on the widget itself to reveal the receipt panel.
+This event carries no sale data. Never count it as a purchase.
 
 ---
 

@@ -1375,10 +1375,11 @@ func (f *hostedOrgFixture) getStatus(t *testing.T, srv *Server, checkoutToken st
 }
 
 type hostedStatusResponse struct {
-	Status      string  `json:"status"`
-	PaymentURL  *string `json:"payment_url"`
-	OrderNumber *int64  `json:"order_number"`
-	Tickets     []struct {
+	Status            string  `json:"status"`
+	PaymentURL        *string `json:"payment_url"`
+	OrderNumber       *int64  `json:"order_number"`
+	TicketEmailMasked string  `json:"ticket_email_masked"`
+	Tickets           []struct {
 		TicketID string `json:"ticket_id"`
 	} `json:"tickets"`
 }
@@ -1863,6 +1864,21 @@ func TestHostedCheckout_BuyerLocaleReachesTheTicketEmail(t *testing.T) {
 	}
 	if len(tickets) == 0 {
 		t.Fatal("no tickets issued")
+	}
+
+	if f.getStatus(t, srv, start.CheckoutToken).TicketEmailMasked != "" {
+		t.Fatal("ticket letter still pending")
+	}
+	job, err := q.GetDeliveryJobByTicketID(ctx, tickets[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpdateDeliveryJobStatus(ctx, job.ID, "sent", nil); err != nil {
+		t.Fatal(err)
+	}
+	_, domain, _ := strings.Cut(f.buyerMail, "@")
+	if f.getStatus(t, srv, start.CheckoutToken).TicketEmailMasked != f.buyerMail[:1]+"•••@"+domain {
+		t.Fatal("expected masked recipient after sending")
 	}
 
 	// THE assertion: the enqueued ticket.deliver payload carries the locale.

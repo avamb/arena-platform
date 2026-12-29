@@ -232,6 +232,8 @@ describe('buildPriceLabel', () => {
       { index: 1, name: 'Parter', color: '#f00', price_hint: '22.00', currency_hint: 'EUR' },
     ];
     expect(buildPriceLabel(1, cp)).toBe('22.00 EUR');
+    expect(buildPriceLabel(1, [{ ...cp[0]!, price_hint: '5' }])).toBe('5.00 EUR');
+    expect(buildPriceLabel(1, [{ ...cp[0]!, price_hint: '5.1' }])).toBe('5.10 EUR');
   });
 
   it('uses price_amount/100 and currency when price_hint absent', () => {

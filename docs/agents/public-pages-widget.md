@@ -40,6 +40,19 @@ Public page materials, seller block, terms, consent, statistics beacon, widget l
   Behind Traefik/Dokploy/nginx/any reverse proxy,
   `TRUSTED_PROXY_COUNT` MUST be set to the real proxy hop count or every
   visitor is rate-limited as if they were the proxy's own IP.
+- **Restoring a paid receipt must not replay arena:order_paid.**
+  `announceOnce` lives for one widget mount. For reload and back/forward,
+  `paidReceipt.ts` keeps only the lookup token in sessionStorage, scoped by
+  feed, event and session (pathname when both IDs are absent). Keep its key
+  outside `arena_checkout_token:` — the hosted page scans that prefix for
+  open orders. After a fresh paid response send `arena:receipt_restored` to
+  reveal the panel without firing the host's purchase listeners again.
+  Remove the bank token from the URL only after reading back the saved
+  receipt. With storage blocked, Buy more removes it instead. The bank
+  return URL omits the original `?session=`. Reloading the return page
+  restores the receipt, but Back to the original date-specific URL looks
+  under a different key and may show the picker.
+
 - **The widget's stored checkout token must be scoped to the event.**
   `tickets.arenasoldout.com` serves every promoter's every event from ONE
   origin, and `sessionStorage` is per-origin, so the flat

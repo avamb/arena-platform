@@ -109,7 +109,7 @@ describe('ArenaTickets.svelte', () => {
   it('a lost answer keeps the token and the status stage', () => {
     const lost = load.slice(load.indexOf('const askLater'), load.indexOf('const read'));
     expect(lost).toContain('statusRetry = {');
-    expect(lost).toContain('loadOrderStatus(token, resume, fromBank)');
+    expect(lost).toContain('loadOrderStatus(token, resume, fromBank, restoring)');
     expect(lost).not.toMatch(/forgetCheckoutToken|loadError|stage =/);
     expect(load).toMatch(/if \(isLostAnswer\(err\)\) \{\n\s*askLater\(\);\n\s*return;/);
   });

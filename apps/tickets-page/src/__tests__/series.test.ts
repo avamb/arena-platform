@@ -113,8 +113,8 @@ describe('resolveEventOrSeries', () => {
 
 describe('summary and price formatting', () => {
   it('formats one price per currency for the locale', () => {
-    expect(formatPriceFrom(39, 'EUR', 'ru')).toMatch(/^от 39\s€$/);
-    expect(formatPriceFrom(990, 'CZK', 'cs')).toMatch(/^od 990\sKč$/);
+    expect(formatPriceFrom(39, 'EUR', 'ru')).toMatch(/^от 39,00\s€$/);
+    expect(formatPriceFrom(990, 'CZK', 'cs')).toMatch(/^od 990,00\sKč$/);
     expect(formatPriceFrom(12.5, 'EUR', 'en')).toBe('from €12.50');
   });
 

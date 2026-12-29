@@ -276,7 +276,7 @@ export function renderEvent(
 
   const back = document.createElement('a');
   back.className = 'asa-back-link';
-  back.href = `/${encodeURIComponent(data.org.slug)}${currentSearch()}`;
+  back.href = `/${encodeURIComponent(data.org.slug)}${withoutCheckoutToken(currentSearch())}`;
   back.textContent = `← ${t(locale).backToPromoter}`;
   container.appendChild(back);
 
@@ -407,7 +407,7 @@ export function renderEvent(
   // already-paid checkout_token: the widget fires the event on both paths)
   // drops the poster and description so "Payment successful" is what the
   // buyer sees; the title and the date/venue line stay.
-  widget.addEventListener('arena:order_paid', () => {
+  const showReceipt = () => {
     hero.classList.add('asa-hero--paid');
     column?.classList.add('asa-hero--paid');
     container.classList.remove(POSTER_LAYOUT_CLASS, SPLIT_LAYOUT_CLASS);
@@ -419,7 +419,9 @@ export function renderEvent(
     if (typeof widgetSection.scrollIntoView === 'function') {
       widgetSection.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
     }
-  });
+  };
+  widget.addEventListener('arena:order_paid', showReceipt);
+  widget.addEventListener('arena:receipt_restored', showReceipt);
 
   // Gallery, videos, map, other sellers and the photo report — under the
   // purchase card so the buying flow keeps the top of the page, and only the

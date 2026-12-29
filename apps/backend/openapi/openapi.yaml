@@ -22972,6 +22972,9 @@ components:
         No JWT required — the opaque `checkout_token` in the path is the credential.
       required: [status, checkout_token, checkout_session_id, items, tickets, marketing_offer]
       properties:
+        ticket_email_masked:
+          type: string
+          description: Buyer address with only the first character and domain visible, present only after Arena sent tickets for a paid order.
         status:
           type: string
           enum: [pending, paid, expired, failed, needs_help, refunded, cancelled]

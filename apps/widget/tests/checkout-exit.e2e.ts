@@ -208,6 +208,10 @@ async function mockPlatform(target: Page | BrowserContext, start: 'elements' | '
         expires_at: new Date(Date.now() + 20 * 60 * 1000).toISOString(),
         payment_url: s === 'pending' ? `${HOSTED}?cs=${t}` : null,
         order_number: s === 'paid' || s === 'needs_help' ? 4242 : null,
+        ...(s === 'paid' && t === 'ck-held' ? {
+          ticket_email_masked: 'b•••@example.com',
+          tickets: [{ ticket_id: 'ticket', pdf_url: '/ticket.pdf' }],
+        } : {}),
         ...(s === 'needs_help' ? { late_payment: 'organizer_decides' } : {}),
       }),
     );
@@ -753,9 +757,9 @@ for (const [label, device] of [
         // Priced now: 22.50 on the button.
         await tick.uncheck();
         await tick.check();
-        await expect(pay).toContainText('€22.5');
+        await expect(pay).toContainText('€22.50');
         await pay.click();
-        await expect(sheet.getByTestId('price-changed')).toContainText('€23');
+        await expect(sheet.getByTestId('price-changed')).toContainText('€23.00');
         expect(keys[1]).toBe(keys[0]);
         expect(await page.evaluate((k) => sessionStorage.getItem(k), STORAGE_KEY)).toBe('ck-held');
 
@@ -774,6 +778,9 @@ for (const [label, device] of [
           expect(log).toEqual(['start', 'start', 'cancel', 'cancel', 'start']);
         } else if (cancel === 'paid') {
           await expect(widget.getByText('Payment successful!')).toBeVisible({ timeout: 10_000 });
+          // The replay reported a price change, so no successful start supplied a full address.
+          await expect(widget.getByTestId('tickets-sent')).toContainText('b•••@example.com');
+          await expect(widget.getByTestId('tickets-sent')).not.toContainText('other@example.com');
           expect(log).toEqual(['start', 'start', 'cancel']);
         } else {
           await page.waitForURL(/fake-hosted-pay\?cs=ck-new/);
@@ -807,13 +814,13 @@ for (const [label, device] of [
         await expect.poll(() => p.starts).toBe(1);
         await sheet.locator('.back-btn').click();
         await plus.click();
-        await expect(widget.locator('.mini-cart-btn')).toContainText('€50');
+        await expect(widget.locator('.mini-cart-btn')).toContainText('€50.00');
         p.price = 5000;
         answer();
         await page.waitForTimeout(500);
-        await expect(widget.locator('.mini-cart-btn')).toContainText('€50');
+        await expect(widget.locator('.mini-cart-btn')).toContainText('€50.00');
         await widget.locator('.mini-cart-btn').click();
-        await expect(sheet.locator('.total-value')).toContainText('€50');
+        await expect(sheet.locator('.total-value')).toContainText('€50.00');
         await expect(sheet.getByTestId('price-changed')).toHaveCount(0);
       });
     }
@@ -833,8 +840,8 @@ for (const [label, device] of [
         await choseOneTicketAndPay(page);
         const sheet = page.locator('#widget-exit').locator('.sheet');
         if (!prepared) {
-          await expect(sheet.getByTestId('price-changed')).toContainText('€27');
-          await expect(sheet.locator('button[type="submit"]')).toContainText('€27');
+          await expect(sheet.getByTestId('price-changed')).toContainText('€27.00');
+          await expect(sheet.locator('button[type="submit"]')).toContainText('€27.00');
           await expect(page.getByTestId('payment-screen')).toHaveCount(0);
           await page.waitForTimeout(500);
           expect(p.startBodies.map((b) => b.expected_total)).toEqual([2500]);
