@@ -449,6 +449,7 @@ export interface CheckoutStatusResponse {
    * Present once the order exists; the success screen shows it.
    */
   order_number?: number | null;
+  ticket_email_masked?: string;
   expires_at?: string | null;
   /**
    * When the payment form stops taking money. `expires_at` is the HOLD, a grace
@@ -770,16 +771,16 @@ export function buildQuotePayload(
  * Format an integer amount (smallest currency unit) as a human-readable price.
  *
  * Assumes 2 decimal places for all supported currencies (kopecks, cents, etc.).
- * Falls back to a plain integer string when the currency is unknown/empty.
+ * Without a currency the amount still uses major units.
  */
 export function formatPrice(amountSmallest: number, currency: string): string {
-  if (!currency) return String(amountSmallest);
+  if (!currency) return (amountSmallest / 100).toFixed(2);
   try {
     const amount = amountSmallest / 100;
     return new Intl.NumberFormat(undefined, {
       style: 'currency',
       currency: currency.toUpperCase(),
-      minimumFractionDigits: 0,
+      minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).format(amount);
   } catch {
@@ -844,6 +845,7 @@ export interface CheckoutI18nStrings {
   status_failed: string;
   status_pending: string;
   order_ref_label: string;
+  tickets_sent: string;
   seats_heading: string;
   ticket_heading: string;
   human_code_label: string;
@@ -994,6 +996,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     status_failed: 'Payment failed',
     status_pending: 'Processing your order…',
     order_ref_label: 'Order',
+    tickets_sent: 'Tickets sent to',
     seats_heading: 'Your seats',
     ticket_heading: 'Your tickets',
     human_code_label: 'Code',
@@ -1080,6 +1083,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     status_failed: 'Ошибка оплаты',
     status_pending: 'Обрабатываем ваш заказ…',
     order_ref_label: 'Заказ',
+    tickets_sent: 'Билеты отправлены на',
     seats_heading: 'Ваши места',
     ticket_heading: 'Ваши билеты',
     human_code_label: 'Код',
@@ -1167,6 +1171,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     status_failed: 'Platba se nezdařila',
     status_pending: 'Zpracováváme vaši objednávku…',
     order_ref_label: 'Objednávka',
+    tickets_sent: 'Vstupenky jsme odeslali na adresu',
     seats_heading: 'Vaše místa',
     ticket_heading: 'Vaše vstupenky',
     human_code_label: 'Kód',
@@ -1254,6 +1259,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     status_failed: 'התשלום נכשל',
     status_pending: 'מעבד את ההזמנה שלך…',
     order_ref_label: 'הזמנה',
+    tickets_sent: 'הכרטיסים נשלחו לכתובת',
     seats_heading: 'המקומות שלך',
     ticket_heading: 'הכרטיסים שלך',
     human_code_label: 'קוד',
@@ -1340,6 +1346,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     status_failed: 'El pago ha fallado',
     status_pending: 'Estamos procesando tu pedido…',
     order_ref_label: 'Pedido',
+    tickets_sent: 'Entradas enviadas a',
     seats_heading: 'Tus asientos',
     ticket_heading: 'Tus entradas',
     human_code_label: 'Código',

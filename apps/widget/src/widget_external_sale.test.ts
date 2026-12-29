@@ -67,7 +67,7 @@ describe('ExternalSaleNotice', () => {
   });
 
   it('prints "from <price> <currency>" when price_from is set', () => {
-    expect(html(session())).toContain('from 25 EUR');
+    expect(html(session())).toContain('from 25.00 EUR');
   });
 
   it('prints no price line when price_from is null', () => {
@@ -88,7 +88,7 @@ describe('ExternalSaleNotice', () => {
 
   it('is translated', () => {
     expect(html(session(), 'ru')).toContain('Купить на Partner Box');
-    expect(html(session(), 'ru')).toContain('от 25 EUR');
+    expect(html(session(), 'ru')).toContain('от 25.00 EUR');
     expect(html(session(), 'de')).toContain('Kaufen bei Partner Box');
     expect(html(session(), 'xx')).toContain('Buy at Partner Box');
   });

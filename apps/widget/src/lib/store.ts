@@ -30,24 +30,24 @@ export function checkoutTokenKey(scope?: string | null): string {
 
 export function saveCheckoutToken(
   token: string,
-  storage: Storage = sessionStorage,
+  storage?: Storage,
   scope?: string | null,
 ): void {
-  try { storage.setItem(checkoutTokenKey(scope), token); } catch { /* unavailable */ }
+  try { (storage ?? sessionStorage).setItem(checkoutTokenKey(scope), token); } catch { /* unavailable */ }
 }
 
 export function restoreCheckoutToken(
-  storage: Storage = sessionStorage,
+  storage?: Storage,
   scope?: string | null,
 ): string | null {
-  try { return storage.getItem(checkoutTokenKey(scope)); } catch { return null; }
+  try { return (storage ?? sessionStorage).getItem(checkoutTokenKey(scope)); } catch { return null; }
 }
 
 export function clearCheckoutToken(
-  storage: Storage = sessionStorage,
+  storage?: Storage,
   scope?: string | null,
 ): void {
-  try { storage.removeItem(checkoutTokenKey(scope)); } catch { /* ignore */ }
+  try { (storage ?? sessionStorage).removeItem(checkoutTokenKey(scope)); } catch { /* ignore */ }
 }
 
 /** How long a checkout token is kept for another tab (a closed tab, a new window). */

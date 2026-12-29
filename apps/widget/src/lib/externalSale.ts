@@ -61,10 +61,10 @@ export function externalBuyLabel(locale: string, sellerName: string): string {
   return name ? s.buy_at.replace('{seller}', name) : s.buy_at_no_name;
 }
 
-/** "from 20 EUR", or '' when the partner gave no price. */
+/** "from 20.00 EUR", or '' when the partner gave no price. */
 export function externalPriceLine(locale: string, info: ExternalSaleInfo): string {
   if (info.price_from === null) return '';
-  const amount = Number.isInteger(info.price_from) ? String(info.price_from) : info.price_from.toFixed(2);
+  const amount = info.price_from.toFixed(2);
   const price = info.currency ? `${amount} ${info.currency.toUpperCase()}` : amount;
   return getExternalSaleStrings(locale).from_price.replace('{price}', price);
 }

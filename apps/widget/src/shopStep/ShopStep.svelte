@@ -64,7 +64,7 @@
           {@const label = variantLabel(variant.title)}
           {@const name = [offer.title, label].filter(Boolean).join(' ')}
           <label>
-            <span>{label || offer.title} · {new Intl.NumberFormat(locale, { style: 'currency', currency: offers.currency }).format(variant.price_minor / 100)}</span>
+            <span>{label || offer.title} · {new Intl.NumberFormat(locale, { style: 'currency', currency: offers.currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(variant.price_minor / 100)}</span>
             <input aria-label={name} type="number" min="0" {max}
               disabled={busy || locked}
               aria-invalid={(quantities[variant.id] ?? 0) > max}

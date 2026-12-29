@@ -34,6 +34,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/emailaddr"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/humancode"
@@ -138,8 +139,9 @@ type checkoutStatusResponse struct {
 	CheckoutSessionID string `json:"checkout_session_id"`
 	// OrderNumber is orders.system_id: the number the ticket e-mail and the
 	// PDF print, so the widget's success screen names the same order.
-	OrderNumber *int64  `json:"order_number,omitempty"`
-	ExpiresAt   *string `json:"expires_at,omitempty"`
+	OrderNumber       *int64  `json:"order_number,omitempty"`
+	TicketEmailMasked string  `json:"ticket_email_masked,omitempty"`
+	ExpiresAt         *string `json:"expires_at,omitempty"`
 	// PaymentExpiresAt is when the provider's page stops taking the payment
 	// (the channel's payment window, spec 62 П-3): expires_at minus the
 	// grace arena waits before it lets the places go. Only while pending.
@@ -296,6 +298,7 @@ func (h *Handler) HandleGetPublicCheckoutStatus(w http.ResponseWriter, r *http.R
 	// wiring is needed to check the order directly. The same row gives the
 	// order number the buyer's e-mail and PDF print (order_number).
 	var orderNumber *int64
+	var buyerEmail *string
 	var marketingOffer *checkoutMarketingOffer
 	if h.checkoutQueries != nil {
 		if ord, ordErr := h.checkoutQueries.GetOrderByCheckoutSession(ctx, cs.ID); ordErr == nil {
@@ -316,6 +319,7 @@ func (h *Handler) HandleGetPublicCheckoutStatus(w http.ResponseWriter, r *http.R
 			}
 			if publicStatus == publicStatusPaid {
 				marketingOffer = h.checkoutMarketingOffer(ctx, cs.OrgID, ord.BuyerEmail)
+				buyerEmail = ord.BuyerEmail
 			}
 		}
 	}
@@ -521,6 +525,13 @@ func (h *Handler) HandleGetPublicCheckoutStatus(w http.ResponseWriter, r *http.R
 				if t.Status != "active" {
 					ticketResps = append(ticketResps, tr)
 					continue
+				}
+				// A seller may deliver its own tickets. Only a sent Arena job
+				// confirms delivery to the buyer (including holder fallback).
+				if buyerEmail != nil && resp.TicketEmailMasked == "" {
+					if job, err := h.ticketQueries.GetDeliveryJobByTicketID(ctx, t.ID); err == nil {
+						resp.TicketEmailMasked = sentTicketEmail(*buyerEmail, job.Status, job.RecipientEmail, t.HolderEmail)
+					}
 				}
 				// Load static_qr credential for human_code.
 				if h.credentialQueries != nil {
@@ -734,6 +745,20 @@ func (h *Handler) HandleGetPublicTicketPDF(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Content-Disposition", "inline; filename=\"ticket-"+ticketID.String()+".pdf\"")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(pdfBytes)
+}
+
+func sentTicketEmail(buyer, status string, recipient, holder *string) string {
+	if recipient == nil || *recipient == "" {
+		recipient = holder
+	}
+	if status != "sent" || recipient == nil || !strings.EqualFold(buyer, *recipient) || !emailaddr.Valid(buyer) {
+		return ""
+	}
+	local, domain, ok := strings.Cut(buyer, "@")
+	if !ok || local == "" || strings.Contains(domain, "@") {
+		return ""
+	}
+	return string([]rune(local)[0]) + "•••@" + domain
 }
 
 // checkoutEventBlock resolves the event block of the order status. Best

@@ -6487,6 +6487,9 @@ type CheckoutStatusResponse struct {
 	// Tax Tax amount; null until pricing_confirmed.
 	Tax *int `json:"tax"`
 
+	// TicketEmailMasked Buyer address with only the first character and domain visible, present only after Arena sent tickets for a paid order.
+	TicketEmailMasked *string `json:"ticket_email_masked,omitempty"`
+
 	// Tickets Issued tickets; non-empty only when status is `paid`.
 	Tickets []CheckoutStatusTicketItem `json:"tickets"`
 

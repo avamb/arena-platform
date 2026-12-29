@@ -17,7 +17,7 @@ describe('priceStepLine', () => {
   it('says the real tickets left and the next step price', () => {
     const line = priceStepLine(tier({ price_step: { remaining_at_price: 13, next_price: 2200 } }), 'en');
     expect(line).toContain('13 left at this price');
-    expect(line).toContain('22');
+    expect(line).toContain('22.00');
   });
 
   it('says when and to what a price window raises the price, in the venue zone', () => {

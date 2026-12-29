@@ -37740,6 +37740,8 @@ export interface components {
          *     No JWT required — the opaque `checkout_token` in the path is the credential.
          */
         CheckoutStatusResponse: {
+            /** @description Buyer address with only the first character and domain visible, present only after Arena sent tickets for a paid order. */
+            ticket_email_masked?: string;
             /**
              * @description Public order status, derived from the checkout_session.state and
              *     refined by the order the session produced:

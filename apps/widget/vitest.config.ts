@@ -5,8 +5,8 @@ export default defineConfig({
   plugins: [
     svelte({
       hot: false,
-      // Do not set customElement: true globally — sub-components would need
-      // explicit tag names.  ArenaTickets.svelte declares via <svelte:options>.
+      dynamicCompileOptions: ({ filename }) =>
+        filename.endsWith('ArenaTickets.svelte') ? { customElement: true } : undefined,
     }),
   ],
   test: {

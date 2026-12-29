@@ -221,7 +221,7 @@ test.describe('promo code in the cart sheet', () => {
     await sheet.getByRole('button', { name: 'Apply' }).click();
 
     await expect(sheet.locator('.promo-applied-text')).toHaveText('Code TEN applied.');
-    await expect(sheet.locator('.discount-row .fee-value')).toHaveText(amount('−€5'));
+    await expect(sheet.locator('.discount-row .fee-value')).toHaveText(amount('−€5.00'));
     await expect(sheet.locator('.total-value')).toHaveText(amount('€45.56'));
     // The pay button names the discounted amount.
     expect(seen.quotes).toHaveLength(1);
@@ -436,7 +436,7 @@ test.describe('promo code in the cart sheet', () => {
 
     release();
     await expect(sheet.locator('.total-value')).toHaveText(amount('€45.56'));
-    await expect(sheet.locator('.discount-row .fee-value')).toHaveText(amount('−€5'));
+    await expect(sheet.locator('.discount-row .fee-value')).toHaveText(amount('−€5.00'));
     await expect(sheet.locator('.cta-btn')).toBeEnabled();
   });
 
@@ -645,7 +645,7 @@ test.describe('promo code in the cart sheet', () => {
     await sheet.getByLabel('קוד קופון').fill('TEN');
     await sheet.getByRole('button', { name: 'החל' }).click();
     const row = sheet.locator('.discount-row .fee-value');
-    await expect(row).toHaveText(amount('−€5'));
+    await expect(row).toHaveText(amount('−€5.00'));
     // Rendered, the minus sits to the LEFT of the currency sign (visual order, not DOM order).
     const pos = await row.evaluate((el) => {
       const text = el.firstChild as Text;
@@ -679,7 +679,7 @@ test.describe('promo code in the cart sheet', () => {
     const sheet = await pickTwoAndOpenSheet(page, '/demo/promo-code.html?promo=ten&utm_source=referral');
 
     await expect(sheet.locator('.promo-applied-text')).toHaveText('Code TEN applied.');
-    await expect(sheet.locator('.discount-row .fee-value')).toHaveText(amount('−€5'));
+    await expect(sheet.locator('.discount-row .fee-value')).toHaveText(amount('−€5.00'));
     await expect(sheet.locator('.total-value')).toHaveText(amount('€45.56'));
     // Applied on the first ticket, then re-quoted when the cart grew to two.
     expect(seen.quotes.length).toBeGreaterThanOrEqual(1);

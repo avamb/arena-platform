@@ -47,7 +47,9 @@ export function buildPriceLabel(
   const cp = categoryPrices.find((c) => c.index === categoryIndex);
   if (!cp) return '';
   if (cp.price_hint && cp.currency_hint) {
-    return `${cp.price_hint} ${cp.currency_hint}`;
+    const hint = cp.price_hint.trim();
+    const price = /^\d+$/.test(hint) ? hint + '.00' : /^\d+[.,]\d$/.test(hint) ? hint + '0' : hint;
+    return `${price} ${cp.currency_hint}`;
   }
   if (cp.price_amount !== undefined && cp.currency) {
     const amount = (cp.price_amount / 100).toFixed(2);

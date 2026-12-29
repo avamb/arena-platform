@@ -6,6 +6,20 @@ import (
 	"testing"
 )
 
+func TestSentTicketEmail(t *testing.T) {
+	buyer, other := "alice@example.com", "other@example.com"
+	for _, status := range []string{"pending", "processing", "failed", "skipped", "disabled"} {
+		if sentTicketEmail(buyer, status, &buyer, nil) != "" {
+			t.Errorf("unexpected address for %s", status)
+		}
+	}
+	if sentTicketEmail(buyer, "sent", nil, &buyer) != "a•••@example.com" ||
+		sentTicketEmail(buyer, "sent", &other, &buyer) != "" ||
+		sentTicketEmail(buyer, "sent", nil, nil) != "" {
+		t.Fatal("wrong delivery recipient or mask")
+	}
+}
+
 // The order status changes within seconds of a payment and carries ticket
 // links: every answer, errors included, must be uncacheable.
 func TestHandleGetPublicCheckoutStatus_SetsNoStoreOnErrors(t *testing.T) {

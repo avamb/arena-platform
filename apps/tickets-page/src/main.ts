@@ -1,4 +1,5 @@
 import { parsePath } from './lib/route.ts';
+import { preselectedSession } from './lib/render.ts';
 import { hasExplicitLocale, resolveLocale, withOrgDefault } from './lib/locale.ts';
 import { descriptionPlain } from './lib/richtext.ts';
 import { applyDocumentChrome, eventForCheckoutToken, eventIDWithOpenCheckout, eventPageHref, renderError, renderEvent, renderLoading, renderNotFound, renderPromoterPage } from './lib/render.ts';
@@ -41,6 +42,17 @@ let funnelPageCtx: TrackContext | null = null;
 /** One listener for the whole load: a click on a ticket-selection element of the event page is one tickets_click step. */
 function onFunnelTicketsClick(e: Event): void {
   if (funnelPageCtx && isTicketsClickTarget(e.target)) trackFunnelTicketsClick(funnelPageCtx);
+}
+
+// The page builds separately from the widget. Match widget/src/lib/paidReceipt.ts
+// without consuming the receipt or ever sending its token to analytics.
+function returningToReceipt(feed: string, event: string): boolean {
+  try {
+    const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+    if (nav?.type !== 'reload' && nav?.type !== 'back_forward') return false;
+    const session = preselectedSession(window.location.search) ?? '';
+    return !!sessionStorage.getItem('arena_paid_receipt:' + JSON.stringify([feed, event, session, '']));
+  } catch { return false; }
 }
 
 async function main(): Promise<void> {
@@ -159,7 +171,7 @@ async function main(): Promise<void> {
 
   // route.kind === 'event' from here on.
   loadWidgetScript();
-  const resumingCheckout = new URLSearchParams(window.location.search).has('checkout_token');
+  const bankReturn = new URLSearchParams(window.location.search).has('checkout_token');
 
   const loadEvent = async (): Promise<void> => {
     renderLoading(mainEl, locale);
@@ -191,6 +203,7 @@ async function main(): Promise<void> {
         return;
       }
       const data = resolved.data;
+      const resumingCheckout = bankReturn || returningToReceipt(data.feed_token, data.event.id);
       const pageLocale = withOrgDefault(locale, explicitLocale, data.default_locale);
       // The teaser leads; else the plain text of the description (the server's
       // description_text, or the old plainText of the raw one on an older backend).
@@ -230,11 +243,11 @@ async function main(): Promise<void> {
       // Meta/GA4 funnel through the server: only with tracking on and consent granted.
       // Before initTracking, which announces a stored choice. Coming back from
       // the payment page is not a new view.
-      initConversion({
+      if (!resumingCheckout) initConversion({
         apiBase: API_BASE,
         slug: route.orgSlug,
         eventSlug: route.eventSlug,
-        enabled: resumingCheckout ? false : data.org.tracking_enabled,
+        enabled: data.org.tracking_enabled,
       });
       initTracking({ enabled: data.org.tracking_enabled, locale: pageLocale, privacyUrl: data.contact_form?.privacy_url });
       // Page statistics (HP-2a): one anonymous page view per shown event page.
