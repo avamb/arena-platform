@@ -6490,6 +6490,9 @@ type CheckoutStatusResponse struct {
 	// Tickets Issued tickets; non-empty only when status is `paid`.
 	Tickets []CheckoutStatusTicketItem `json:"tickets"`
 
+	// TicketsEmail Always present. The masked buyer address the ticket letter goes to (the first character, three dots and the full domain, for example `a•••@gmail.com`), or null. It is set only when `status` is `paid`, the order has active tickets, and for every one of them the letter to the buyer's e-mail is queued or sent. It is null while the tickets are not issued yet, when a letter failed or was not queued, and when the tickets were last sent to another address. The full address is never returned.
+	TicketsEmail *string `json:"tickets_email"`
+
 	// Total Final total charged to the buyer; null until pricing_confirmed.
 	Total *int `json:"total"`
 }

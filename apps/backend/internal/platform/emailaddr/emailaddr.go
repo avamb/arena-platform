@@ -55,6 +55,20 @@ func Valid(s string) bool {
 	return validDomain(s[at+1:])
 }
 
+// Mask hides an address for a page anyone with the link can open: the first
+// character of the local part, three dots and the full domain, for example
+// a•••@example.com. Surrounding spaces are dropped. It answers "" for text
+// without an "@", a local part or a domain.
+func Mask(s string) string {
+	s = strings.TrimSpace(s)
+	at := strings.LastIndex(s, "@")
+	if at < 1 || at == len(s)-1 {
+		return ""
+	}
+	first, _ := utf8.DecodeRuneInString(s)
+	return string(first) + "•••" + s[at:]
+}
+
 // validDomain checks the part after the "@".
 func validDomain(d string) bool {
 	labels := strings.Split(d, ".")

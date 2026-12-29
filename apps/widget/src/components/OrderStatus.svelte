@@ -14,19 +14,20 @@
    * And one transient state:
    *   pending → spinner with "Processing…" copy, plus a "Continue to payment"
    *             link back to the hosted payment page while the backend still
-   *             reports a `payment_url`
+   *             reports a `payment_url`; with `under_review` (needs_help) a
+   *             calm panel instead: no spinner, nothing to pay
    *
    * All copy is localised (en/ru/cs/he).
    */
 
   import { getCheckoutI18n } from '../lib/checkout.js';
   import { getErrorStrings } from '../lib/errorI18n.js';
+  import { shownTicketsEmail } from '../lib/ticketsEmail.js';
   import type {
     CheckoutStatusResponse,
     CheckoutStatusTicketItem,
   } from '../lib/checkout.js';
   import { countdownSeconds, isTwoMinWarning, formatCountdown } from '../lib/cart.js';
-  import ReferralInvite from './ReferralInvite.svelte';
   import type { Component } from 'svelte';
 
   interface Props {
@@ -48,8 +49,11 @@
     /** Called when the buyer is finished with a paid order and wants the
      * ticket picker back. Without it a success panel is a dead end: the
      * widget stays mounted on this view and the same buyer cannot start a
-     * second purchase for this event. */
+     * second purchase for this event. The under-review panel offers it too,
+     * when the parent passes it (an order restored after a reload). */
     onDone?: () => void;
+    /** The address this buyer typed for this very order, shown in full instead of the platform's masked one. */
+    typedEmail?: string;
     /** Base URL of the Arena API, used to resolve the relative pdf_url the
      * API returns. Resolving it against the PAGE origin instead sent the
      * buyer to the hosted page's own router, which answered "event not
@@ -92,6 +96,7 @@
     onRetry,
     onSendAgain,
     onDone,
+    typedEmail = '',
     apiBase = '',
     checkoutToken = null,
     feedToken = '',
@@ -128,15 +133,19 @@
   const t = $derived(getCheckoutI18n(locale));
   const s = $derived(getErrorStrings(locale));
 
-  // The thank-you blocks live in their own chunk, fetched only when the paid
-  // view shows. A failed load leaves the blocks out, with no error UI.
+  // The thank-you blocks and "Invite a friend" live in their own chunk, fetched
+  // only when the paid view shows. A failed load leaves the blocks out, with no
+  // error UI.
   let ThankYou = $state<Component<any> | null>(null);
+  let ReferralInvite = $state<Component<any> | null>(null);
   $effect(() => {
     if (status.status !== 'paid' || ThankYou) return;
     let alive = true;
     import('./thankyou/ThankYouBlocks.svelte')
       .then((m) => {
-        if (alive) ThankYou = m.default as Component<any>;
+        if (!alive) return;
+        ThankYou = m.default as Component<any>;
+        ReferralInvite = m.ReferralInvite as Component<any>;
       })
       .catch(() => {});
     return () => {
@@ -187,6 +196,14 @@
     return parts.join(', ');
   }
 
+  /** A cancelled general-admission ticket has no seat, code or PDF: no empty box for it. */
+  const shownTickets = $derived(
+    (status.tickets ?? []).filter((ticket) => seatLabel(ticket) || ticket.human_code || ticket.pdf_url),
+  );
+
+  /** "Tickets sent to {email}" around the address, which is its own element. */
+  const ticketsSent = $derived(s.tickets_sent.split('{email}'));
+
   /** The PDF endpoint, made absolute against the API. */
   function pdfHref(url: string): string {
     if (!url.startsWith('/')) return url;
@@ -197,7 +214,24 @@
 
 <div class="order-status" data-status={status.status}>
 
-  {#if status.status === 'pending' && unpaidShown}
+  {#if status.status === 'pending' && status.under_review}
+    <!-- ── Parked for a manual check: nothing to pay, nothing to cancel ──────── -->
+    <div class="status-expired" role="status" data-testid="order-under-review">
+      <div class="status-icon warning" aria-hidden="true">!</div>
+      <h2 class="status-title">{s.under_review_title}</h2>
+      <p class="status-message">{s.under_review_text}</p>
+      {#if status.order_number != null}
+        <p class="order-ref">
+          <span class="label">{t.order_ref_label}:</span>
+          <span class="value" data-testid="order-ref">{status.order_number}</span>
+        </p>
+      {/if}
+      {#if onDone}
+        <button type="button" class="action-btn secondary" onclick={onDone} data-testid="buy-more">{t.buy_more}</button>
+      {/if}
+    </div>
+
+  {:else if status.status === 'pending' && unpaidShown}
     <!-- ── Pending, not paid yet: a way on and a way out ─────────────────────── -->
     <div class="status-unpaid" role="status" data-testid="order-unpaid">
       <div class="status-icon warning" aria-hidden="true">!</div>
@@ -270,11 +304,17 @@
         </p>
       {/if}
 
-      {#if status.tickets && status.tickets.length > 0}
+      {#if status.tickets_email}
+        <p class="tickets-email" data-testid="tickets-email">{ticketsSent[0]}<bdi>{shownTicketsEmail(status.tickets_email, typedEmail)}</bdi>{ticketsSent[1] ?? ''}</p>
+      {/if}
+
+      {#if !status.tickets?.length}
+        <p class="status-message" role="status" data-testid="tickets-preparing">{s.tickets_preparing}</p>
+      {:else if shownTickets.length > 0}
         <div class="tickets-section">
           <h3 class="section-heading">{t.ticket_heading}</h3>
           <ul class="ticket-list" role="list">
-            {#each status.tickets as ticket (ticket.ticket_id)}
+            {#each shownTickets as ticket (ticket.ticket_id)}
               <li class="ticket-item">
                 {#if seatLabel(ticket)}
                   <div class="ticket-seat">{seatLabel(ticket)}</div>
@@ -302,7 +342,7 @@
         </div>
       {/if}
 
-      {#if checkoutToken}
+      {#if checkoutToken && ReferralInvite}
         <ReferralInvite {checkoutToken} {locale} {apiBase} />
       {/if}
 
@@ -484,6 +524,13 @@
 
   .order-ref .label { font-weight: 500; }
   .order-ref .value { font-family: monospace; margin-left: 0.25rem; }
+
+  .tickets-email {
+    font-size: 0.9375rem;
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: var(--arena-color-primary, #1a1a1a);
+  }
 
   /* Tickets */
   .tickets-section {

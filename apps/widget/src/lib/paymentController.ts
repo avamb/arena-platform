@@ -383,6 +383,15 @@ export function createPaymentController(opts: PaymentControllerOptions): Payment
   }
 
   /**
+   * Nothing more happens on the payment form. An order parked for a manual
+   * check reads "pending", but the money may have moved: never the form or
+   * "start again", the status view takes over and keeps asking.
+   */
+  function isFinalHere(status: CheckoutStatusResponse): boolean {
+    return status.status !== 'pending' || status.under_review === true;
+  }
+
+  /**
    * A confirm was attempted and the hosted page is not available. Ask the
    * platform for a short while; if the order is still pending, put the buyer
    * back on the SAME embedded session (it was not expired, and Stripe never
@@ -401,7 +410,7 @@ export function createPaymentController(opts: PaymentControllerOptions): Payment
           set({ phase: 'paid', status });
           return;
         }
-        if (status.status !== 'pending') {
+        if (isFinalHere(status)) {
           set({ phase: 'terminal', status });
           return;
         }
@@ -424,7 +433,7 @@ export function createPaymentController(opts: PaymentControllerOptions): Payment
         set({ phase: 'paid', status });
         return;
       }
-      if (status.status !== 'pending') {
+      if (isFinalHere(status)) {
         set({ phase: 'terminal', status });
         return;
       }
@@ -457,7 +466,7 @@ export function createPaymentController(opts: PaymentControllerOptions): Payment
           set({ phase: 'paid', status });
           return;
         }
-        if (status.status !== 'pending') {
+        if (isFinalHere(status)) {
           set({ phase: 'terminal', status });
           return;
         }

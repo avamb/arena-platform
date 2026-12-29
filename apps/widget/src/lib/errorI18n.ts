@@ -36,6 +36,13 @@ export interface ErrorStrings {
   /** The payment came after the date was cancelled: final, no refund is promised. */
   date_cancelled_title: string;
   date_cancelled_text: string;
+  /** A paid order parked for a manual check: no promise of tickets or of a refund. */
+  under_review_title: string;
+  under_review_text: string;
+  /** Paid view; {email} is the address (masked, or the one just typed). */
+  tickets_sent: string;
+  /** Paid view while the tickets are not issued yet. */
+  tickets_preparing: string;
 }
 
 export const ERROR_I18N: Record<string, ErrorStrings> = {
@@ -51,6 +58,10 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     price_changed: 'The price has changed. The new total is {total}. Check it before you continue.',
     date_cancelled_title: 'Payment received, but the date was cancelled',
     date_cancelled_text: 'We did not issue tickets for this order. The organizer will contact you about your payment.',
+    under_review_title: 'We are checking your order',
+    under_review_text: 'The check can take some time. Please do not pay for this order again. This page will update by itself. If you have questions, write to the organizer.',
+    tickets_sent: 'Tickets sent to {email}',
+    tickets_preparing: 'Your tickets are being prepared and will appear here. You do not need to pay again.',
   },
   ru: {
     payment_unavailable:
@@ -64,6 +75,10 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     price_changed: 'Цена изменилась. Новая сумма: {total}. Проверьте её, прежде чем продолжить.',
     date_cancelled_title: 'Оплата получена, но сеанс отменён',
     date_cancelled_text: 'Мы не выпустили билеты по этому заказу. Организатор свяжется с вами по поводу оплаты.',
+    under_review_title: 'Мы проверяем ваш заказ',
+    under_review_text: 'Проверка может занять некоторое время. Пожалуйста, не оплачивайте этот заказ ещё раз. Страница обновится сама. Если у вас есть вопросы, напишите организатору.',
+    tickets_sent: 'Билеты отправлены на {email}',
+    tickets_preparing: 'Ваши билеты готовятся и появятся здесь. Платить ещё раз не нужно.',
   },
   cs: {
     payment_unavailable:
@@ -77,6 +92,10 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     price_changed: 'Cena se změnila. Nová celková částka: {total}. Než budete pokračovat, zkontrolujte ji.',
     date_cancelled_title: 'Platbu jsme přijali, ale termín byl zrušen',
     date_cancelled_text: 'Vstupenky k této objednávce jsme nevystavili. Pořadatel vás bude kontaktovat ohledně platby.',
+    under_review_title: 'Kontrolujeme vaši objednávku',
+    under_review_text: 'Kontrola může chvíli trvat. Tuto objednávku prosím neplaťte znovu. Stránka se aktualizuje sama. Pokud máte otázky, napište pořadateli.',
+    tickets_sent: 'Vstupenky jsme odeslali na {email}',
+    tickets_preparing: 'Vaše vstupenky připravujeme a zobrazí se zde. Znovu platit nemusíte.',
   },
   he: {
     payment_unavailable:
@@ -90,6 +109,10 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     price_changed: 'המחיר השתנה. הסכום החדש: {total}. בדקו אותו לפני שתמשיכו.',
     date_cancelled_title: 'התשלום התקבל, אך המועד בוטל',
     date_cancelled_text: 'לא הנפקנו כרטיסים להזמנה הזאת. המארגן ייצור איתכם קשר בנוגע לתשלום.',
+    under_review_title: 'אנחנו בודקים את ההזמנה שלכם',
+    under_review_text: 'הבדיקה עשויה להימשך זמן מה. בבקשה אל תשלמו שוב על ההזמנה הזאת. הדף יתעדכן מעצמו. אם יש לכם שאלות, כתבו למארגן.',
+    tickets_sent: 'הכרטיסים נשלחו אל {email}',
+    tickets_preparing: 'הכרטיסים שלכם בהכנה ויופיעו כאן. אין צורך לשלם שוב.',
   },
   es: {
     payment_unavailable:
@@ -103,6 +126,10 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     price_changed: 'El precio ha cambiado. El nuevo total es {total}. Compruébalo antes de continuar.',
     date_cancelled_title: 'Hemos recibido el pago, pero la fecha se ha cancelado',
     date_cancelled_text: 'No hemos emitido entradas para este pedido. El organizador se pondrá en contacto contigo sobre el pago.',
+    under_review_title: 'Estamos revisando tu pedido',
+    under_review_text: 'La revisión puede tardar un poco. Por favor, no pagues este pedido otra vez. Esta página se actualizará sola. Si tienes preguntas, escribe al organizador.',
+    tickets_sent: 'Entradas enviadas a {email}',
+    tickets_preparing: 'Estamos preparando tus entradas y aparecerán aquí. No tienes que pagar otra vez.',
   },
   de: {
     payment_unavailable:
@@ -116,6 +143,10 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     price_changed: 'Der Preis hat sich geändert. Der neue Gesamtbetrag ist {total}. Prüfen Sie ihn, bevor Sie fortfahren.',
     date_cancelled_title: 'Zahlung erhalten, aber der Termin wurde abgesagt',
     date_cancelled_text: 'Für diese Bestellung haben wir keine Tickets ausgestellt. Der Veranstalter meldet sich bei Ihnen wegen der Zahlung.',
+    under_review_title: 'Wir prüfen Ihre Bestellung',
+    under_review_text: 'Die Prüfung kann etwas dauern. Bitte bezahlen Sie diese Bestellung nicht noch einmal. Diese Seite aktualisiert sich von selbst. Bei Fragen schreiben Sie dem Veranstalter.',
+    tickets_sent: 'Tickets gesendet an {email}',
+    tickets_preparing: 'Ihre Tickets werden vorbereitet und erscheinen hier. Sie müssen nicht noch einmal zahlen.',
   },
   fr: {
     payment_unavailable:
@@ -129,6 +160,10 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     price_changed: 'Le prix a changé. Le nouveau total est {total}. Vérifiez-le avant de continuer.',
     date_cancelled_title: "Paiement reçu, mais la date a été annulée",
     date_cancelled_text: "Nous n'avons pas émis de billets pour cette commande. L'organisateur vous contactera au sujet du paiement.",
+    under_review_title: 'Nous vérifions votre commande',
+    under_review_text: "La vérification peut prendre un peu de temps. Merci de ne pas payer cette commande une deuxième fois. Cette page se mettra à jour toute seule. Si vous avez des questions, écrivez à l'organisateur.",
+    tickets_sent: 'Billets envoyés à {email}',
+    tickets_preparing: "Vos billets sont en cours de préparation et s'afficheront ici. Vous n'avez pas besoin de payer à nouveau.",
   },
 };
 

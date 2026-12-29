@@ -13,6 +13,7 @@
  */
 
 import type { components } from '../../../backend/openapi/clients/ts/index.js';
+import { formatPrice } from './money.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -475,8 +476,14 @@ export interface CheckoutStatusResponse {
   payment?: PaymentBlock | null;
   items: CheckoutStatusItem[];
   tickets: CheckoutStatusTicketItem[];
+  /** What the order is for; absent when the session is gone or on an older platform. */
+  event?: { event_id: string; session_id: string; name: string } | null;
   /** The mailing subscription the thank-you page may offer; null or absent when none. */
   marketing_offer?: { org_name: string; text_version: string } | null;
+  /** Masked buyer address (a•••@gmail.com) the ticket letter is queued for or was sent to; null or absent: say nothing about a letter. */
+  tickets_email?: string | null;
+  /** Set by getCheckoutStatus when the platform answered needs_help (status itself reads pending). */
+  under_review?: boolean;
 }
 
 /** Response from POST /v1/public/checkout/{token}/recover. */
@@ -766,26 +773,8 @@ export function buildQuotePayload(
 
 // ─── Price formatting ─────────────────────────────────────────────────────────
 
-/**
- * Format an integer amount (smallest currency unit) as a human-readable price.
- *
- * Assumes 2 decimal places for all supported currencies (kopecks, cents, etc.).
- * Falls back to a plain integer string when the currency is unknown/empty.
- */
-export function formatPrice(amountSmallest: number, currency: string): string {
-  if (!currency) return String(amountSmallest);
-  try {
-    const amount = amountSmallest / 100;
-    return new Intl.NumberFormat(undefined, {
-      style: 'currency',
-      currency: currency.toUpperCase(),
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
-    }).format(amount);
-  } catch {
-    return `${(amountSmallest / 100).toFixed(2)} ${currency.toUpperCase()}`;
-  }
-}
+// formatPrice lives in money.ts (dependency-free); re-exported here so existing imports keep working.
+export { formatPrice };
 
 // ─── Order status helpers ─────────────────────────────────────────────────────
 

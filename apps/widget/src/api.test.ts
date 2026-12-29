@@ -216,4 +216,14 @@ describe('getCheckoutStatus — public status normalization (spec 62 P-16, P-2)'
     expect(await read('organizer_decides')).toBe('date_cancelled');
     expect(await read('operator_review')).toBe('pending');
   });
+
+  it('marks only an order parked for a manual check as under review', async () => {
+    const read = async (status: string, late_payment?: string): Promise<boolean | undefined> => {
+      mockFetchResponse({ ok: true, body: { ...base, status, late_payment } });
+      return (await getCheckoutStatus('tok', 'https://api.example.test')).under_review;
+    };
+    expect(await read('needs_help')).toBe(true);
+    expect(await read('needs_help', 'organizer_decides')).toBeUndefined();
+    expect(await read('pending')).toBeUndefined();
+  });
 });

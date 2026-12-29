@@ -99,12 +99,51 @@ Fires when the widget polls `GET /checkout/{token}` and receives
 
 Use this to fire a `purchase` or `conversion` analytics event.
 
+It fires once per page load for an order. A reload in the same browser tab does
+not repeat it: the widget that sold the order fires `arena:order_restored`
+instead, also when the address still carries `checkout_token`.
+
+The same order can fire it again when the widget does not remember the order as
+its own:
+
+- the address with `checkout_token` is opened in another tab, or later;
+- another widget on the page, or a `status-only` widget, reads the
+  `checkout_token` of the address.
+
+So count a purchase once per `checkoutToken` (most analytics systems do it by
+`transaction_id`).
+
 | Field              | Type             | Description                                         |
 |--------------------|------------------|-----------------------------------------------------|
 | `checkoutToken`    | `string`         | Opaque checkout token                               |
 | `orderRef`         | `string \| null` | Human-readable order reference (e.g. `"ORD-12345"`) — may be `null` before reconciliation |
 | `totalMinorUnits`  | `number \| null` | Order total in minor currency units (e.g. 2200 = €22.00) |
 | `currency`         | `string \| null` | ISO 4217 currency code (e.g. `"EUR"`, `"CZK"`)     |
+
+---
+
+### `arena:order_restored`
+
+Fires once per page load when the widget shows the confirmation of an order that
+was paid earlier in the same browser tab. `arena:order_paid` does **not** fire
+then. It happens when the buyer:
+
+- opens or reloads the page within an hour of the payment. A page with a
+  `session-id` does it only for an order bought on that page or for that date;
+- reloads the address that carries this order's `checkout_token`, also after
+  the hour.
+
+It does not fire when the order is not paid any more (refunded, for example):
+the widget then shows the ticket picker, without an `arena:order_failed` event.
+After "Buy more tickets" the order is not shown again.
+
+Use it to change the page layout around the confirmation. Do **not** count it as
+a purchase.
+
+| Field           | Type             | Description                                      |
+|-----------------|------------------|--------------------------------------------------|
+| `checkoutToken` | `string`         | Checkout token of the order paid earlier         |
+| `orderRef`      | `string \| null` | Order number, `null` when it is not known        |
 
 ---
 
@@ -189,6 +228,7 @@ import type {
   ArenaSeatReleasedDetail,
   ArenaPaymentStartedDetail,
   ArenaOrderPaidDetail,
+  ArenaOrderRestoredDetail,
   ArenaOrderFailedDetail,
   ArenaCartOpenedDetail,
   ArenaRecoveryDetail,

@@ -142,6 +142,109 @@ export function clearDurableCheckoutToken(
   } catch { /* ignore */ }
 }
 
+/** How long after the payment a reload still shows the paid order. */
+export const PAID_ORDER_MAX_AGE_MS = 60 * 60 * 1000;
+
+/** The widget a paid order belongs to: one record per feed and checkout scope (event id, else session id). */
+export interface PaidOrderMount {
+  feed: string;
+  scope: string;
+  /** The mounted `session-id`, '' without one. */
+  sessionId: string;
+}
+
+/** `sessionStorage`, or null where it is missing or blocked (reading it can throw). */
+function tabStore(): Storage | null {
+  try {
+    return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function paidOrderKey(m: PaidOrderMount): string {
+  return `arena_paid_order:${m.feed.trim()}:${m.scope.trim()}`;
+}
+
+function parsePaidOrder(raw: string | null): { token: string; paidAt: number; sessions: string[] } | null {
+  try {
+    const v = JSON.parse(raw ?? '') as { token?: unknown; paid_at?: unknown; sessions?: unknown } | null;
+    const token = typeof v?.token === 'string' ? v.token.trim() : '';
+    if (!token || typeof v?.paid_at !== 'number') return null;
+    return { token, paidAt: v.paid_at, sessions: Array.isArray(v.sessions) ? v.sessions.map(String) : [] };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Remembers a PAID order for this tab, so a reload shows the confirmation and
+ * not an empty picker (the buyer would pay twice). Only the token, the time and
+ * the dates (session ids: the mounted one and the order's own) are kept, and
+ * only in `sessionStorage`: on a shared computer the next person must not find
+ * the order. A record that already holds this token is left as it is, so a
+ * reload never extends the hour.
+ */
+export function savePaidOrder(
+  token: string,
+  mount: PaidOrderMount,
+  orderSession: string | null | undefined,
+  storage: Storage | null = tabStore(),
+  now: number = Date.now(),
+): void {
+  try {
+    if (!storage || paidOrderToken(mount, storage) === token) return;
+    const sessions = [mount.sessionId, orderSession].filter(Boolean);
+    storage.setItem(paidOrderKey(mount), JSON.stringify({ token, paid_at: now, sessions }));
+  } catch { /* unavailable */ }
+}
+
+/** The token the record holds, whatever its age and dates. */
+export function paidOrderToken(mount: PaidOrderMount, storage: Storage | null = tabStore()): string | null {
+  try {
+    return parsePaidOrder(storage?.getItem(paidOrderKey(mount)) ?? null)?.token ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The paid order's token within the hour. A page for one date gets it only when
+ * the order was bought there or for that date; the record of other dates stays.
+ * A broken, future or old record is removed.
+ */
+export function restorePaidOrder(
+  mount: PaidOrderMount,
+  storage: Storage | null = tabStore(),
+  now: number = Date.now(),
+): string | null {
+  try {
+    const raw = storage?.getItem(paidOrderKey(mount));
+    if (!raw) return null;
+    const v = parsePaidOrder(raw);
+    if (v && now >= v.paidAt && now - v.paidAt < PAID_ORDER_MAX_AGE_MS) {
+      return !mount.sessionId || v.sessions.includes(mount.sessionId) ? v.token : null;
+    }
+  } catch {
+    return null;
+  }
+  clearPaidOrder(mount, storage);
+  return null;
+}
+
+/** Removes the record; with `onlyToken` only while it holds that order. */
+export function clearPaidOrder(
+  mount: PaidOrderMount,
+  storage: Storage | null = tabStore(),
+  onlyToken?: string,
+): void {
+  try {
+    if (!storage) return;
+    if (onlyToken !== undefined && paidOrderToken(mount, storage) !== onlyToken) return;
+    storage.removeItem(paidOrderKey(mount));
+  } catch { /* ignore */ }
+}
+
 /** True for a date the organizer cancelled: it stays listed but cannot be bought. */
 export function isSessionCancelled(s: FeedSession | null | undefined): boolean {
   return s?.status === 'cancelled';
@@ -178,6 +281,19 @@ export function getCheckoutTokenFromSearch(search: string): string | null {
   const params = new URLSearchParams(search);
   const v = params.get('checkout_token');
   return v && v.trim() ? v.trim() : null;
+}
+
+/**
+ * The query string without `checkout_token`, or null when it does not name this
+ * order. The other parameters keep their exact text and order.
+ */
+export function searchWithoutCheckoutToken(search: string, token: string): string | null {
+  if (getCheckoutTokenFromSearch(search) !== token) return null;
+  const rest = search
+    .replace(/^\?/, '')
+    .split('&')
+    .filter((p) => !new URLSearchParams(p).has('checkout_token'));
+  return rest.length > 0 ? `?${rest.join('&')}` : '';
 }
 
 export function totalSelectionCount(

@@ -406,8 +406,9 @@ export function renderEvent(
   // A paid order (fresh, or a return from the hosted payment page with an
   // already-paid checkout_token: the widget fires the event on both paths)
   // drops the poster and description so "Payment successful" is what the
-  // buyer sees; the title and the date/venue line stay.
-  widget.addEventListener('arena:order_paid', () => {
+  // buyer sees; the title and the date/venue line stay. A reload within an hour
+  // of the payment brings the same confirmation back as arena:order_restored.
+  const showPaidLayout = (): void => {
     hero.classList.add('asa-hero--paid');
     column?.classList.add('asa-hero--paid');
     container.classList.remove(POSTER_LAYOUT_CLASS, SPLIT_LAYOUT_CLASS);
@@ -419,7 +420,9 @@ export function renderEvent(
     if (typeof widgetSection.scrollIntoView === 'function') {
       widgetSection.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
     }
-  });
+  };
+  widget.addEventListener('arena:order_paid', showPaidLayout);
+  widget.addEventListener('arena:order_restored', showPaidLayout);
 
   // Gallery, videos, map, other sellers and the photo report — under the
   // purchase card so the buying flow keeps the top of the page, and only the

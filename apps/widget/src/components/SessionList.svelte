@@ -39,7 +39,8 @@
   /** Format a price for the legend chip. */
   function formatPrice(tier: Tier): string {
     if (tier.pricing_mode === 'free') return 'Free';
-    const amount = ((tier.current_price ?? tier.price_amount) / 100).toFixed(0);
+    const minor = tier.current_price ?? tier.price_amount;
+    const amount = (minor / 100).toFixed(minor % 100 === 0 ? 0 : 2);
     return `${amount} ${tier.currency.toUpperCase()}`;
   }
 

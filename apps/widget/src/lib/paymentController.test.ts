@@ -927,6 +927,42 @@ describe('a confirm was attempted: never "start again" (no second payment)', () 
     h.ctrl.destroy();
   });
 
+  // needs_help reads "pending" with under_review: the status view takes over.
+  const parked = (): CheckoutStatusResponse => ({ ...status('pending'), under_review: true });
+  const expectHandedOver = (h: ReturnType<typeof setup>): void => {
+    expect(h.last().phase).toBe('terminal');
+    expect(h.last().status?.under_review).toBe(true);
+    expect(h.states.some((s) => ['declined', 'unavailable', 'pending_slow'].includes(s.phase))).toBe(false);
+    expect(h.events.some((e) => e.step === 'payment_succeeded' || e.step === 'payment_declined')).toBe(false);
+    h.ctrl.destroy();
+  };
+
+  it('parked for a manual check after a successful confirm: final at once', async () => {
+    const h = setup([{ type: 'success' }], [status('pending'), parked()]);
+    await ready(h);
+    await h.ctrl.submit();
+    expect(h.getStatus).toHaveBeenCalledTimes(2);
+    expectHandedOver(h);
+  });
+
+  it('parked after a confirm that threw and a hosted 409: never back on the form', async () => {
+    const h = setup([new Error('network')], [status('pending'), parked()]);
+    h.postHosted.mockRejectedValueOnce(conflict());
+    await ready(h);
+    await h.ctrl.submit();
+    expect(h.getStatus).toHaveBeenCalledTimes(2);
+    expectHandedOver(h);
+  });
+
+  it('parked when the form could not open: never "start again"', async () => {
+    const h = setup([], [parked()]);
+    h.open.mockRejectedValueOnce(new Error('stripe did not load'));
+    h.postHosted.mockRejectedValueOnce(conflict());
+    await h.ctrl.start({ express: 'E', payment: 'P' });
+    expect(h.getStatus).toHaveBeenCalledTimes(1);
+    expectHandedOver(h);
+  });
+
   it('a 3-D Secure failure stays on the form as auth_failed, with no hosted fallback', async () => {
     const h = setup(
       [{ type: 'error', error: { type: 'invalid_request_error', code: 'payment_intent_authentication_failure' } }],

@@ -80,7 +80,7 @@ describe('applySeatCategoryOverlay (S1a)', () => {
     const seats = schema.geometry.sections[0].rows[0].seats;
     expect(seats[1].category_index).toBe(3);
     // The map shows the price of the seat's own tier.
-    expect(buildPriceLabel(seats[1].category_index, schema.category_prices)).toBe('12.00 EUR');
+    expect(buildPriceLabel(seats[1].category_index, schema.category_prices)).toBe('12 EUR');
     const svg = buildSeatMapSVG(schema.geometry, schema.category_prices, {});
     expect(svg).toContain('data-cat="3"');
   });

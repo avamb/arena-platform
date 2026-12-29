@@ -41,7 +41,8 @@ describe('marketing tick', () => {
   });
 
   it('formats a fixed discount in its currency', () => {
-    expect(formatMarketingDiscount({ type: 'fixed_amount', value: 500, currency: 'EUR' }, 'en')).toContain('5.00');
+    expect(formatMarketingDiscount({ type: 'fixed_amount', value: 500, currency: 'EUR' }, 'en')).toBe('€5');
+    expect(formatMarketingDiscount({ type: 'fixed_amount', value: 550, currency: 'EUR' }, 'en')).toBe('€5.50');
     expect(formatMarketingDiscount({ type: 'percent', value: 0 }, 'en')).toBe('');
   });
 
