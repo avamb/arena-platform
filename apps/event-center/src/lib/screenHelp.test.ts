@@ -16,6 +16,19 @@ function person(denied: string[] = []): NavContext {
   return { access: { can: (p) => !denied.includes(p) }, shopMode: "full", orgCount: 2 };
 }
 
+it.each(LOCALES)("explains archiving a draft and its finality in %s", (locale) => {
+  const [visibility, sold, final] = {
+    en: ["will not see", "If tickets have already been sold", "cannot restore"],
+    ru: ["не увидят", "Если билеты уже проданы", "Вернуть мероприятие из архива нельзя"],
+    uk: ["не побачать", "Якщо квитки вже продано", "Повернути захід з архіву не можна"],
+    es: ["no verán", "Si ya se han vendido entradas", "No se puede recuperar"],
+  }[locale];
+  const messages = CATALOGS[locale];
+  expect(messages["eventStatus.archive.explain"]).toContain(visibility);
+  expect(messages["eventStatus.archive.explain"]).toContain(sold);
+  expect(messages[STATUS_HELP.archive.text]).toContain(final);
+});
+
 const owner = person();
 const manager = person(["org.update", "billing.read", "membership.read"]);
 const noOrders = person(["order.read"]);
@@ -205,7 +218,7 @@ describe("screen help: lines follow what the person sees", () => {
   it("event card of a draft: the status block comes first, an event that is over shows the sales first", () => {
     const draft = screenHelp("event", owner, card(owner, "draft"))!;
     expect(draft.sections[0].id).toBe("more");
-    expect(draft.sections[0].lines.map((l) => l.id)).toEqual(["status-publish", "status-delete"]);
+    expect(draft.sections[0].lines.map((l) => l.id)).toEqual(["status-publish", "status-archive", "status-delete"]);
     const done = screenHelp("event", owner, card(owner, "archived"))!;
     expect(done.sections.map((s) => s.id)).toEqual(["sales", "link", "edit", "promo", "more"]);
   });

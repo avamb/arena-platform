@@ -2477,6 +2477,9 @@ fieldset legend {
 .ord-money > .facts-grid:first-child {
   max-width: 22rem;
 }
+.ord-money .ord-refund {
+  white-space: normal;
+}
 .facts-grid.compact {
   margin: 0;
   gap: 0.2rem 1rem;

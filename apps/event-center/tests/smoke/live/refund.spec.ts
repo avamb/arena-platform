@@ -149,6 +149,7 @@ test.describe("refund an order (live)", () => {
 
     const calls = trackApi(page);
     await openCard(page, "org_admin", ORDER_OWNER);
+    await expect(page.getByTestId("order-refunded")).toHaveCount(0);
     await page.getByTestId("refund-open").click();
     const panel = page.getByTestId("refund-panel");
     await expect(panel).toBeVisible();
@@ -204,6 +205,8 @@ test.describe("refund an order (live)", () => {
     await expect(result).toBeVisible();
     await expect(page.getByTestId("refund-result-line")).toHaveCount(1);
     await expect(page.getByTestId("refund-result-line")).toHaveAttribute("data-state", "succeeded");
+    // RefundOrder must refresh this card without navigation or a page reload.
+    await expect(page.getByTestId("order-refunded")).toContainText(/25[.,]00.*remaining/);
     await noA11yViolations(page);
 
     const after = rows(ORDER_OWNER);

@@ -40,6 +40,14 @@ export function OrderScreen() {
   // The card carries the event name, the session start and the venue zone itself (0-2).
   const tz = o.venue_timezone;
   const money = (v: number) => formatMoney(v, o.currency, locale);
+  const refunded = o.refunded_minor;
+  const cashback = o.referral_cashback_minor;
+  const unavailable = refunded == null || cashback == null;
+  const showRemaining = ["paid", "partially_refunded", "refunded"].includes(o.status);
+  const returnedAmount = (value: number, withRemaining: boolean) =>
+    withRemaining && showRemaining && !unavailable
+      ? t("order.remaining", { amount: money(value), remaining: money(Math.max(0, o.total - refunded - cashback)) })
+      : money(value);
   // With goods in the purchase the order's own sum is named "Tickets" (spec 71).
   const goods = o.goods ?? [];
   const hasGoods = goods.length > 0;
@@ -151,6 +159,24 @@ export function OrderScreen() {
             )}
             <dt className="strong">{t(hasGoods ? "order.subtotal" : "order.total")}</dt>
             <dd className="num strong">{money(o.total)}</dd>
+            {!unavailable && refunded > 0 && (
+              <>
+                <dt>{t("order.refunded")}</dt>
+                <dd className="ord-refund num" data-testid="order-refunded">{returnedAmount(refunded, true)}</dd>
+              </>
+            )}
+            {!unavailable && cashback > 0 && (
+              <>
+                <dt>{t("order.cashback")}</dt>
+                <dd className="ord-refund num" data-testid="order-cashback">{returnedAmount(cashback, refunded === 0)}</dd>
+              </>
+            )}
+            {(unavailable || order.isRefetchError) && (
+              <>
+                <dt>{t("order.refundStatus")}</dt>
+                <dd className="small" role="status">{t(unavailable ? "order.refundUnavailable" : "order.refundStale")}</dd>
+              </>
+            )}
           </dl>
           <dl className="facts-grid compact">
             <dt>{t("order.created")}</dt>

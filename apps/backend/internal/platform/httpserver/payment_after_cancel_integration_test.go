@@ -504,6 +504,12 @@ func TestPaymentAfterCancel_WholeEvent(t *testing.T) {
 			e.pacIssued(t, s, 1)
 		})
 	}
+	run("taken off sale then archived during payment", func(t *testing.T, e *rbiEnv, s rbiSale) {
+		e.mustEventStatus(t, "draft")
+		e.mustEventStatus(t, "archived")
+		e.mustPacPay(t, s)
+		e.pacIssued(t, s, 1)
+	})
 	run("paid before it, issued after", func(t *testing.T, e *rbiEnv, s rbiSale) {
 		e.mustPacPay(t, s)
 		e.mustEventStatus(t, "cancelled")

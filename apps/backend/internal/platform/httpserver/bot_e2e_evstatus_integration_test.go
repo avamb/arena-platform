@@ -209,7 +209,7 @@ func TestBotE2E_EventStatusButtons(t *testing.T) {
 	owner.press(evsData(draft, "pub"), "опубликован и в продаже")
 
 	ask = owner.press(evsData(draft, "arc"), "в архив?")
-	if !strings.Contains(ask, "Уже проданные билеты остаются действительными") || !strings.Contains(ask, "нельзя") {
+	if !strings.Contains(ask, "Если билеты уже проданы, они остаются действительными") || !strings.Contains(ask, "нельзя") {
 		t.Errorf("archive question must say tickets stay valid and that it is final:\n%s", ask)
 	}
 	if seed.status(t, draft) != "published" {
@@ -286,6 +286,7 @@ func TestBotE2E_EventStatusButtons(t *testing.T) {
 	// ── an event that has sold: no delete, the archive instead ────────────────
 	sold, soldName, soldSessions := seed.event("published", "Sold", 1)
 	seed.sell(sold, soldSessions[0])
+	owner.press(evsData(sold, "offy"), "снят с продажи")
 	blocked := owner.press(evsData(sold, "del"), "удалить нельзя")
 	if !strings.Contains(blocked, soldName) || !strings.Contains(blocked, "Оплаченных заказов: 1") || !strings.Contains(blocked, "проданных билетов: 1") || !strings.Contains(blocked, "в архив") {
 		t.Errorf("the refusal must name the event, the counts and the archive:\n%s", blocked)
@@ -294,7 +295,7 @@ func TestBotE2E_EventStatusButtons(t *testing.T) {
 		t.Fatal("a refused delete must not open the typed-word step")
 	}
 	owner.say("УДАЛИТЬ", "Я не понял")
-	if seed.deleted(t, sold) || seed.status(t, sold) != "published" {
+	if seed.deleted(t, sold) || seed.status(t, sold) != "draft" {
 		t.Fatal("an event with a paid order must be untouched")
 	}
 	var tickets, orders int

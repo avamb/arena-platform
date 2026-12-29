@@ -290,6 +290,42 @@ export function refundLineState(r: Pick<OrderRefundItem, "state" | "provider_ref
   }
 }
 
+/** Only follow rows from this card's own requests. An unrelated refund can
+ * change the total while these rows are still waiting for the provider. */
+export function pendingRefundRows(rows: Pick<OrderRefundItem, "id" | "state">[], now: number) {
+  return rows
+    .filter((r) => ["requested", "approved", "provider_pending", "manual_review"].includes(r.state))
+    .map((r) => ({ id: r.id, until: now + 180_000 }));
+}
+
+/** Read the order AFTER the active rows, including once when the last one
+ * disappears. A failed read must not be mistaken for a settled operation. */
+export function watchOrderRefunds(
+  pending: ReturnType<typeof pendingRefundRows>,
+  readActive: () => Promise<Pick<OrderRefundItem, "id">[] | undefined>,
+  refreshOrder: () => Promise<boolean>,
+) {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout>;
+  function schedule() {
+    if (!stopped && pending.some((r) => Date.now() + 5000 <= r.until)) timer = setTimeout(tick, 5000);
+  }
+  async function tick() {
+    // A background tab can resume after the deadline.
+    if (stopped || !pending.some((r) => Date.now() <= r.until)) return;
+    const active = await readActive();
+    if (stopped || !pending.some((r) => Date.now() <= r.until)) return;
+    const updated = await refreshOrder();
+    if (updated && active) pending = pending.filter((r) => active.some((a) => a.id === r.id));
+    schedule();
+  }
+  schedule();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
+
 /** True when every refund of the answer already returned its money. */
 export function allSucceeded(res: CreateOrderRefundsResponse): boolean {
   return res.refunds.length > 0 && res.refunds.every((r) => r.state === "succeeded");

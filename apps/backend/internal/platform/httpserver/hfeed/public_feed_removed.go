@@ -49,8 +49,9 @@ const (
 )
 
 // publicFeedRemovedEvent is one item of `removed_events`. Name, slug,
-// display_number and last_session_at are null for an unpublished or deleted
-// event.
+// display_number and last_session_at also stay null without a recorded
+// transition to or from published. An import can publish without a status
+// audit, but taking it off sale records from_status in the same transaction.
 type publicFeedRemovedEvent struct {
 	ID            string  `json:"id"`
 	DisplayNumber *int64  `json:"display_number"`
@@ -91,7 +92,7 @@ func (h *Handler) loadRemovedFeedEvents(ctx context.Context, feedToken string, n
 			Status:    status,
 			RemovedAt: r.RemovedAt.UTC().Format(time.RFC3339),
 		}
-		if status == RemovedStatusUnpublished || status == RemovedStatusDeleted {
+		if status == RemovedStatusUnpublished || status == RemovedStatusDeleted || !r.WasPublished {
 			out = append(out, item)
 			continue
 		}

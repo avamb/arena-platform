@@ -29,6 +29,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
@@ -327,6 +328,16 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := orderSummary(order)
+	// Keep the card readable on a failed lookup, but never report a false zero.
+	refunded, cashback, err := refunds.OrderRefundTotals(r.Context(), h.queries.DB(), orderID, orgID)
+	if err != nil {
+		h.logger.Error("horders: load refunded amount failed", slog.Any("error", err))
+		resp["refunded_minor"] = nil
+		resp["referral_cashback_minor"] = nil
+	} else {
+		resp["refunded_minor"] = refunded
+		resp["referral_cashback_minor"] = cashback
+	}
 	resp["event_name"] = facts.EventName
 	resp["session_start_at"] = facts.SessionStartAt.UTC().Format(time.RFC3339)
 	resp["venue_timezone"] = facts.VenueTimezone

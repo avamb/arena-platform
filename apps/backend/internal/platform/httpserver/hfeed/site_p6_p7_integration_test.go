@@ -153,6 +153,11 @@ func TestSiteP6_FeedMarksRemovedEvents(t *testing.T) {
 
 	// Still attached but no longer published: the terminal status says why.
 	// Cancelled and archived keep the name, deleted carries none.
+	siteExec(t, pool, `INSERT INTO audit_events (actor_type, action, resource_type, resource_id, metadata)
+		VALUES ('user', 'v1.event.status_update', 'event', $1, '{"from_status":"draft","to_status":"published"}')`, f.eventID.String())
+	t.Cleanup(func() {
+		siteExec(t, pool, `DELETE FROM audit_events WHERE resource_type = 'event' AND resource_id = $1`, f.eventID.String())
+	})
 	for _, c := range []struct {
 		set, want string
 		named     bool

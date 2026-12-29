@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/http";
 import type { OrderRefundOptions, OrderRefundTicketOption } from "@/lib/api/types";
 import { translate } from "@/lib/i18n";
@@ -10,6 +10,8 @@ import {
   emptyRefundDraft,
   loadPendingRefund,
   pendingRefundKey,
+  pendingRefundRows,
+  watchOrderRefunds,
   savePendingRefund,
   type KeyValueStore,
   keyFor,
@@ -33,6 +35,53 @@ import {
 } from "@/lib/refunds";
 
 const t = (key: MessageKey) => translate("en", key);
+
+describe("order refresh after a refund", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const rows = (state: string) => pendingRefundRows([{ id: "a", state }], Date.now());
+  it("does not poll ordinary cards or settled requests", () => {
+    vi.useFakeTimers();
+    watchOrderRefunds([...rows("succeeded"), ...rows("failed")], vi.fn(), vi.fn());
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("waits for the last requested row and a successful final read", async () => {
+    vi.useFakeTimers();
+    const active = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce([{ id: "b" }]).mockResolvedValue([{ id: "other" }]);
+    const refresh = vi.fn().mockResolvedValue(true).mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    watchOrderRefunds([...rows("approved"), { id: "b", until: Date.now() + 180_000 }], active, refresh);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(refresh).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(200_000);
+    expect(refresh).toHaveBeenCalledTimes(4);
+    expect(active).toHaveBeenCalledTimes(4);
+  });
+  it.each(["requested", "approved", "provider_pending", "manual_review"])("stops after three minutes for %s", async (state) => {
+    vi.useFakeTimers();
+    const refresh = vi.fn().mockResolvedValue(true);
+    watchOrderRefunds(rows(state), async () => [{ id: "a" }], refresh);
+    await vi.advanceTimersByTimeAsync(240_000);
+    expect(refresh).toHaveBeenCalledTimes(36);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("does not start a delayed request after the deadline", async () => {
+    vi.useFakeTimers();
+    const active = vi.fn();
+    watchOrderRefunds(rows("provider_pending"), active, vi.fn());
+    vi.setSystemTime(Date.now() + 180_000);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(active).not.toHaveBeenCalled();
+  });
+  it("stops when leaving the card", async () => {
+    vi.useFakeTimers();
+    const refresh = vi.fn();
+    const stop = watchOrderRefunds(rows("provider_pending"), async () => [], refresh);
+    stop();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+});
 
 function ticket(id: string, n: number, over: Partial<OrderRefundTicketOption> = {}): OrderRefundTicketOption {
   return { ticket_id: id, status: "active", paid: 2500, refunded: 0, refundable: 2500, in_progress: false, ticket_number: n, seat_label: null, not_refundable_reason: null, ...over };

@@ -57,6 +57,29 @@ func otherPaymentSQL(payment, uncertain string) string {
 		        AND (pr.state = 'succeeded' OR (pr.state = 'provider_pending' AND pr.provider_refund_id IS NOT NULL)` + uncertain + `))))`
 }
 
+// OrderRefundTotals sums successful returns for a ticket order. Prefer the
+// explicit order, then the ticket, and only then the paying checkout. A
+// dashboard refund of an extra payment deliberately has no order.
+func OrderRefundTotals(ctx context.Context, db gen.DBTX, orderID, orgID uuid.UUID) (refunded, cashback int64, err error) {
+	err = db.QueryRow(ctx, `-- name: OrderRefundTotals :one
+SELECT COALESCE(sum(r.amount) FILTER (WHERE r.origin <> $3), 0)::bigint,
+       COALESCE(sum(r.amount) FILTER (WHERE r.origin = $3), 0)::bigint
+FROM   orders o
+JOIN   refunds r ON r.org_id = o.org_id AND r.currency = o.currency
+WHERE  o.id = $1 AND o.org_id = $2
+  AND  r.state = 'succeeded'
+  AND  r.shop_order_id IS NULL
+  AND  o.id = COALESCE(
+           r.order_id,
+           (SELECT t.order_id FROM tickets t WHERE t.id = r.ticket_id),
+           (SELECT po.id FROM payment_intents pi
+            JOIN   orders po ON po.checkout_session_id = pi.checkout_session_id
+            WHERE  pi.id = r.payment_intent_id AND NOT `+paidByAnotherSQL("pi")+`
+            ORDER  BY po.created_at, po.id
+            LIMIT  1))`, orderID, orgID, OriginReferralCashback).Scan(&refunded, &cashback)
+	return
+}
+
 // PaidByAnotherPaymentTx reports whether another payment pays for the tickets
 // of the payment's checkout (paidByAnotherSQL): a refund of this one then never touches the
 // tickets, the holds or the order.

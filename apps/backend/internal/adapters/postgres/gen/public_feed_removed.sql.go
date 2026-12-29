@@ -25,12 +25,19 @@ type PublicFeedRemovedEventRow struct {
 	DeletedAt     *time.Time
 	LastSessionAt *time.Time
 	RemovedAt     time.Time
+	WasPublished  bool
 }
 
 // One row per event (DISTINCT ON keeps the latest removal), newest first.
 const listPublicFeedRemovedEvents = `-- name: ListPublicFeedRemovedEvents :many
 SELECT y.event_id, y.display_number, y.name, y.slug, y.status, y.deleted_at,
-       y.last_session_at, y.removed_at
+       y.last_session_at, y.removed_at,
+       EXISTS (
+           SELECT 1 FROM audit_events a
+           WHERE a.resource_type = 'event' AND a.resource_id = y.event_id::text
+             AND a.action = 'v1.event.status_update'
+             AND (a.metadata->>'to_status' = 'published' OR a.metadata->>'from_status' = 'published')
+       ) AS was_published
 FROM (
     SELECT DISTINCT ON (x.event_id)
            x.event_id, e.display_number, e.name, e.slug, e.status, e.deleted_at,
@@ -70,7 +77,7 @@ func (q *Queries) ListPublicFeedRemovedEvents(ctx context.Context, token string,
 	for rows.Next() {
 		var r PublicFeedRemovedEventRow
 		if err := rows.Scan(&r.EventID, &r.DisplayNumber, &r.Name, &r.Slug, &r.Status,
-			&r.DeletedAt, &r.LastSessionAt, &r.RemovedAt); err != nil {
+			&r.DeletedAt, &r.LastSessionAt, &r.RemovedAt, &r.WasPublished); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

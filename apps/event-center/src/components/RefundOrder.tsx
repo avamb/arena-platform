@@ -49,6 +49,7 @@ import {
   loadPendingRefund,
   outcomeUnknown,
   partialAllowed,
+  pendingRefundRows,
   planRefund,
   providerName,
   refundEntry,
@@ -63,6 +64,7 @@ import {
   NOT_ISSUED,
   ticketLabel,
   toggleTicket,
+  watchOrderRefunds,
   wholeOrder,
   type RefundDraft,
   type RefundPlan,
@@ -108,6 +110,7 @@ export function RefundOrder({ orgId, orderId, systemId, status, canCreate, canAp
   const [unknown, setUnknown] = useState(false);
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<CreateOrderRefundsResponse | null>(null);
+  const [pending, setPending] = useState<ReturnType<typeof pendingRefundRows>>([]);
   const [failure, setFailure] = useState<{ error: unknown } | null>(null);
   const [scanned, setScanned] = useState<ScannedRefusal | null>(null);
 
@@ -116,6 +119,24 @@ export function RefundOrder({ orgId, orderId, systemId, status, canCreate, canAp
     queryFn: () => fetchRefundOptions(orgId, orderId),
     enabled: open,
   });
+
+  const readOptions = options.refetch;
+  useEffect(() => {
+    if (!pending.length) return;
+    const queryKey = ["order", orgId, orderId];
+    return watchOrderRefunds(
+      pending,
+      async () => {
+        const answer = await readOptions({ cancelRefetch: false });
+        return answer.isSuccess ? answer.data.active_refunds : undefined;
+      },
+      async () => {
+        await queryClient.refetchQueries({ queryKey, exact: true, type: "active" });
+        const order = queryClient.getQueryState<{ refunded_minor: number | null }>(queryKey);
+        return order?.status === "success" && order.data?.refunded_minor != null;
+      },
+    );
+  }, [pending, readOptions, queryClient, orgId, orderId]);
 
   useEffect(() => {
     if (open) heading.current?.focus();
@@ -192,6 +213,8 @@ export function RefundOrder({ orgId, orderId, systemId, status, canCreate, canAp
     settled();
     flow.mark("done");
     setResult(res);
+    const rows = pendingRefundRows(res.refunds, Date.now());
+    if (rows.length) setPending((prev) => [...prev.filter((r) => r.until > Date.now()), ...rows]);
     setUnknown(false);
     startOver();
     await reload();

@@ -131,7 +131,7 @@ describe("EVENT_STATUSES / EVENT_VISIBILITIES", () => {
 
 describe("allowedTransitions", () => {
   it("mirrors the backend state machine exactly", () => {
-    expect(allowedTransitions("draft")).toEqual(["published", "cancelled"]);
+    expect(allowedTransitions("draft")).toEqual(["published", "cancelled", "archived"]);
     expect(allowedTransitions("published")).toEqual(["cancelled", "archived"]);
     expect(allowedTransitions("cancelled")).toEqual(["archived"]);
     expect(allowedTransitions("archived")).toEqual([]);

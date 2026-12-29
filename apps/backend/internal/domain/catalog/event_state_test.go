@@ -16,6 +16,7 @@ func TestValidEventTransitions_ContainsExactlyTheDocumentedEdges(t *testing.T) {
 		EventStatusDraft: {
 			EventStatusPublished: true,
 			EventStatusCancelled: true,
+			EventStatusArchived:  true,
 		},
 		EventStatusPublished: {
 			EventStatusDraft:     true,
@@ -57,7 +58,7 @@ func TestIsValidEventTransition(t *testing.T) {
 	}
 	// Documented allowed edges. Every other from×to pair MUST be false.
 	allowed := map[string]map[string]bool{
-		"draft":     {"published": true, "cancelled": true},
+		"draft":     {"published": true, "cancelled": true, "archived": true},
 		"published": {"draft": true, "cancelled": true, "archived": true},
 		"cancelled": {"archived": true},
 		"archived":  {},

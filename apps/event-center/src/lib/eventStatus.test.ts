@@ -50,8 +50,9 @@ describe("EVENT_TRANSITIONS", () => {
 
 describe("statusActions", () => {
   const both = { canPublish: true, canDelete: true };
-  it("a draft can be published and deleted", () => {
-    expect(statusActions("draft", both)).toEqual(["publish", "delete"]);
+  it("a draft can be archived without publishing it first", () => {
+    expect(statusActions("draft", both)).toEqual(["publish", "archive", "delete"]);
+    expect(statusActions("draft", { canPublish: false, canDelete: true })).toEqual(["delete"]);
   });
   it("a published event can be taken off sale, archived and deleted", () => {
     expect(statusActions("published", both)).toEqual(["off", "archive", "delete"]);
