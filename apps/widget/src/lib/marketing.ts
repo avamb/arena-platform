@@ -11,7 +11,7 @@
  * the widget then says so and the next press sends `discount: false`.
  */
 
-import { formatPrice } from './checkout.js';
+import { formatPrice } from './money.js';
 import { getMarketingStrings } from './marketingI18n.js';
 
 /**
