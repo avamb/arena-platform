@@ -5,7 +5,8 @@
 //
 //   - Event       — a dated occurrence organized by one organization at an
 //     optional venue. Owns the event-status lifecycle
-//     (draft → published → cancelled|archived) and the i18n-translatable
+//     (draft ↔ published, either → cancelled or archived, cancelled → archived)
+//     and the i18n-translatable
 //     name/description value objects.
 //   - Session     — a scheduled instance of an Event with a start/end window,
 //     capacity, and its own status lifecycle

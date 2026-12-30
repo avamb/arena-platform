@@ -33,7 +33,7 @@ const (
 //
 // Transitions:
 //
-//	draft     → published | cancelled
+//	draft     → published | cancelled | archived
 //	published → draft | cancelled | archived
 //	cancelled → archived
 //	archived  → (terminal)
@@ -44,6 +44,8 @@ var ValidEventTransitions = map[EventStatus]map[EventStatus]bool{
 	EventStatusDraft: {
 		EventStatusPublished: true,
 		EventStatusCancelled: true,
+		// Taking an event off sale must not require republishing it to archive it.
+		EventStatusArchived: true,
 	},
 	EventStatusPublished: {
 		// published → draft is "take off sale" (EC-10): the event leaves

@@ -398,6 +398,8 @@ export async function mockApi(
     if (rest === `/orders/${ORDER}`) {
       return json(route, 200, {
         ...orderSummary,
+        refunded_minor: 0,
+        referral_cashback_minor: 0,
         event_name: "Serebryanoe kopyttse",
         session_start_at: "2026-11-20T19:00:00Z",
         venue_timezone: "Europe/Prague",

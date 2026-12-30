@@ -53,6 +53,10 @@ Windows host, Docker Desktop, bash allowlist, lint and format tooling, git hygie
 - **Codegen oapi-codegen config path**: the config file lives at
   `apps/backend/openapi/oapi-codegen.yaml`, NOT at the repo root.
   Use `go run .../oapi-codegen@v2.4.1 --config=apps/backend/openapi/oapi-codegen.yaml`.
+  On the offline Linux worker, prefix that command with
+  `GOPROXY=file://$(go env GOMODCACHE)/cache/download` to resolve the
+  version from the local cache. With the proxy off, the deprecation lookup
+  can fail. Building directly inside the module produces a `(devel)` header.
 - **Local migration smoke test**: Docker Desktop's `arena_postgres` maps
   host port **55432** (not 5432) with user/pass/db `arena`. Run
   `DATABASE_URL=postgres://arena:arena@localhost:55432/arena?sslmode=disable go run ./cmd/arena-migrate`

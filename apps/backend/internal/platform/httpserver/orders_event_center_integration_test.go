@@ -374,6 +374,90 @@ func TestEventCenterOrders_SearchTabsAndPaging(t *testing.T) {
 	}
 }
 
+func TestEventCenterOrders_RefundedMinor(t *testing.T) {
+	f := newECOrdersFixture(t)
+	ctx := context.Background()
+	path := "/v1/organizations/" + f.orgA.String() + "/orders/" + f.paidOrder.String()
+	check := func(want, cashback int) {
+		t.Helper()
+		code, body := f.get(path, f.managerTok)
+		if code != http.StatusOK || body["refunded_minor"] != float64(want) || body["referral_cashback_minor"] != float64(cashback) || body["total"] != float64(5000) {
+			t.Fatalf("order HTTP %d: refunded=%v cashback=%v, want %d/%d, total=%v", code, body["refunded_minor"], body["referral_cashback_minor"], want, cashback, body["total"])
+		}
+	}
+	check(0, 0)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pi, extra, shop := uuid.New(), uuid.New(), uuid.New()
+	t.Cleanup(func() {
+		exec(`DELETE FROM refunds WHERE payment_intent_id IN ($1, $4) OR ticket_id IN ($2, $3)`, pi, f.ticket1, f.ticket2, extra)
+		exec(`DELETE FROM shop_orders WHERE id = $1`, shop)
+	})
+	exec(`INSERT INTO payment_intents (id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency, state)
+	      SELECT $1, checkout_session_id, org_id, 'stripe', $2, 5700, 700, currency, 'succeeded'
+	      FROM orders WHERE id = $3`, pi, "cs_test_"+uuid.NewString(), f.paidOrder)
+	exec(`INSERT INTO shop_orders (id, org_id, order_token, status, currency, subtotal, total, payment_intent_id,
+	                            paid_at, origin, checkout_session_id, pickup_session_id, delivery_kind, ticket_order_id)
+	      SELECT $1, org_id, $2, 'paid', currency, 700, 700, $3, now(), 'ticket_cart', checkout_session_id, session_id, 'pickup', id
+	      FROM orders WHERE id = $4`, shop, strings.ReplaceAll(uuid.NewString()+uuid.NewString(), "-", ""), pi, f.paidOrder)
+
+	// Each excluded row would change the result on its own. Goods share the
+	// payment, and a foreign refund deliberately names this very order.
+	exec(`INSERT INTO refunds (org_id, payment_intent_id, order_id, shop_order_id, amount, currency, state)
+	      VALUES ($1,$2,$3,NULL,11,'EUR','provider_pending'),
+	             ($1,$2,$3,NULL,12,'EUR','failed'),
+	             ($1,$2,NULL,$4,700,'EUR','succeeded'),
+	             ($5,$2,$3,NULL,13,'EUR','succeeded'),
+	             ($1,$2,$3,NULL,14,'USD','succeeded')`, f.orgA, pi, f.paidOrder, shop, f.orgB)
+	check(0, 0)
+	// A direct order beats both the ticket and the payment, even when
+	// they agree with each other. An OR would attribute it to two orders.
+	exec(`INSERT INTO refunds (org_id, payment_intent_id, order_id, ticket_id, amount, currency, state)
+	      VALUES ($1,$2,$3,$4,15,'EUR','succeeded')`, f.orgA, pi, f.expiredOrder, f.ticket2)
+	check(0, 0)
+	// Legacy checkout with a single payment and no direct order link.
+	exec(`INSERT INTO refunds (org_id, payment_intent_id, amount, currency, state, origin)
+	      VALUES ($1,$2,55,'EUR','succeeded','provider_dashboard')`, f.orgA, pi)
+	check(55, 0)
+	exec(`INSERT INTO refunds (org_id, payment_intent_id, order_id, amount, currency, state, origin)
+	      VALUES ($1,$2,$3,300,'EUR','succeeded','arena'),
+	             ($1,$2,$3,50,'EUR','succeeded','referral_cashback')`, f.orgA, pi, f.paidOrder)
+	check(355, 50)
+	exec(`INSERT INTO refunds (org_id, ticket_id, amount, currency, state, settlement)
+	      VALUES ($1,$2,100,'EUR','succeeded','external')`, f.orgA, f.ticket1)
+	check(455, 50)
+	// Without a direct link the ticket wins over a different payment's order.
+	var otherPI uuid.UUID
+	if err := f.pool.QueryRow(ctx, `SELECT p.id FROM payment_intents p
+		JOIN orders o ON o.checkout_session_id = p.checkout_session_id WHERE o.id = $1`, f.expiredOrder).Scan(&otherPI); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO refunds (org_id, payment_intent_id, ticket_id, amount, currency, state)
+	      VALUES ($1,$2,$3,20,'EUR','succeeded')`, f.orgA, otherPI, f.ticket2)
+	check(475, 50)
+	// Start at zero with two successful payments. Only the one named
+	// by the checkout bought the tickets.
+	exec(`DELETE FROM refunds WHERE payment_intent_id = $1 OR ticket_id IN ($2, $3)`, pi, f.ticket1, f.ticket2)
+	exec(`UPDATE checkout_sessions SET payment_intent_id = $1 WHERE id =
+	      (SELECT checkout_session_id FROM orders WHERE id = $2)`, pi.String(), f.paidOrder)
+	exec(`INSERT INTO payment_intents (id, checkout_session_id, org_id, provider, provider_payment_id, amount, currency, state)
+	      SELECT $1, checkout_session_id, org_id, 'stripe', $2, 5700, currency, 'succeeded'
+	      FROM orders WHERE id = $3`, extra, "cs_test_"+uuid.NewString(), f.paidOrder)
+	const dashboard = `INSERT INTO refunds (org_id, payment_intent_id, amount, currency, state, origin)
+	      VALUES ($1,$2,$3,'EUR','succeeded','provider_dashboard')`
+	exec(dashboard, f.orgA, extra, 5700)
+	check(0, 0)
+	exec(dashboard, f.orgA, pi, 125)
+	check(125, 0)
+	if code, _ := f.get("/v1/organizations/"+f.orgB.String()+"/orders/"+f.paidOrder.String(), f.managerTok); code != http.StatusNotFound {
+		t.Fatalf("foreign order HTTP %d, want 404", code)
+	}
+}
+
 func TestEventCenterOrders_DetailBlocks(t *testing.T) {
 	f := newECOrdersFixture(t)
 

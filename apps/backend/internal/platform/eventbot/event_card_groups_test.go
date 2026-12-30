@@ -267,7 +267,7 @@ func TestCardGroupRows(t *testing.T) {
 		{"edit agent", agent, cardGroupEdit, published, []string{"wz:edit:" + e, "ses:list:" + e, "ec:mt:" + e, "sample:" + e}},
 		{"promotion", owner, cardGroupPromo, published, promo},
 		{"promotion agent", agent, cardGroupPromo, published, nil},
-		{"more draft", owner, cardGroupMore, draft, []string{"wz:copy:" + e, act(evsActPublish), act(evsActDelete)}},
+		{"more draft", owner, cardGroupMore, draft, []string{"wz:copy:" + e, act(evsActPublish), act(evsActArchive), act(evsActDelete)}},
 		{"more on sale", owner, cardGroupMore, published, []string{"wz:copy:" + e, act(evsActOff), act(evsActArchive), act(evsActDelete)}},
 		{"more past", manager, cardGroupMore, past, []string{"wz:copy:" + e, act(evsActOff), act(evsActArchive), act(evsActDelete)}},
 		{"more archived", owner, cardGroupMore, archived, []string{"wz:copy:" + e, act(evsActDelete)}},
@@ -332,7 +332,7 @@ func TestCardAllOldActionsReachableInTwoPresses(t *testing.T) {
 			// Publish, take off sale, archive and delete follow the lifecycle.
 			for act, want := range map[string]bool{
 				evsActPublish: status == "draft", evsActOff: status == "published",
-				evsActArchive: status == "published" || status == "cancelled", evsActDelete: true,
+				evsActArchive: status != "archived", evsActDelete: true,
 			} {
 				if got := reach["ec:ev:"+e+":"+act]; got != want {
 					t.Errorf("status %s: act %s reachable = %v, want %v", status, act, got, want)

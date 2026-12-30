@@ -9040,8 +9040,9 @@ type EventDeleteResponse struct {
 	// mirror the trigger-maintained cache over the event's active,
 	// non-cancelled sessions and are null for an event with no sessions;
 	// `venue_names` lists the distinct venues of those sessions.
-	// Lifecycle: draft → published → cancelled|archived (see the status
-	// transition rules on POST /v1/organizations/{org_id}/events/{id}/status).
+	// Draft and published events may move between those states or be
+	// cancelled or archived. A cancelled event may only be archived.
+	// Archived is final (see POST /v1/organizations/{org_id}/events/{id}/status).
 	// The `name` and `description` fields are locale-resolved per the
 	// request's Accept-Language header / ?lang= query parameter.
 	Event EventItem `json:"event"`
@@ -9083,8 +9084,9 @@ type EventEnvelope struct {
 	// mirror the trigger-maintained cache over the event's active,
 	// non-cancelled sessions and are null for an event with no sessions;
 	// `venue_names` lists the distinct venues of those sessions.
-	// Lifecycle: draft → published → cancelled|archived (see the status
-	// transition rules on POST /v1/organizations/{org_id}/events/{id}/status).
+	// Draft and published events may move between those states or be
+	// cancelled or archived. A cancelled event may only be archived.
+	// Archived is final (see POST /v1/organizations/{org_id}/events/{id}/status).
 	// The `name` and `description` fields are locale-resolved per the
 	// request's Accept-Language header / ?lang= query parameter.
 	Event EventItem `json:"event"`
@@ -9166,8 +9168,9 @@ type EventHoldProfileResponse struct {
 // mirror the trigger-maintained cache over the event's active,
 // non-cancelled sessions and are null for an event with no sessions;
 // `venue_names` lists the distinct venues of those sessions.
-// Lifecycle: draft → published → cancelled|archived (see the status
-// transition rules on POST /v1/organizations/{org_id}/events/{id}/status).
+// Draft and published events may move between those states or be
+// cancelled or archived. A cancelled event may only be archived.
+// Archived is final (see POST /v1/organizations/{org_id}/events/{id}/status).
 // The `name` and `description` fields are locale-resolved per the
 // request's Accept-Language header / ?lang= query parameter.
 type EventItem struct {
@@ -15213,8 +15216,19 @@ type OrderDetail struct {
 	// lookup failed (the card still renders).
 	Referral *OrderReferral `json:"referral"`
 
+	// ReferralCashbackMinor Successful referral cashback on this ticket order in minor units of
+	// its currency. Zero means none. Null when refunded_minor is null.
+	ReferralCashbackMinor *int64 `json:"referral_cashback_minor"`
+
 	// RefundLetter The buyer letter of the order's refund operations; null when the order has none.
 	RefundLetter *OrderRefundLetter `json:"refund_letter"`
+
+	// RefundedMinor Succeeded refunds of this ticket order in its currency, in minor units.
+	// Includes external refunds. Excludes referral cashback, refunds assigned
+	// to goods and extra payments returned outside the order. An unallocated
+	// dashboard refund on a mixed payment counts toward tickets.
+	// Zero means none. Both sums are null if the lookup fails.
+	RefundedMinor *int64 `json:"refunded_minor"`
 
 	// ReservationId Reservation (hold) backing this order.
 	ReservationId openapi_types.UUID `json:"reservation_id"`
@@ -18780,26 +18794,26 @@ type PublicFeedCheckoutStartResponse struct {
 }
 
 // PublicFeedRemovedEvent An event that left a public feed token's list (spec 62 §6.1, item P-6).
-// One item per event. An `unpublished` or `deleted` event carries only
-// `id`, `status` and `removed_at`: `name`, `slug`, `display_number` and
-// `last_session_at` are null for it.
+// One item per event. Only cancelled or archived events with a recorded
+// transition into or out of published can include public details.
+// All others carry only `id`, `status` and `removed_at`. Other fields are null.
 type PublicFeedRemovedEvent struct {
-	// DisplayNumber The event's display number; null for an unpublished or deleted event.
+	// DisplayNumber The event's display number, null when public details are withheld.
 	DisplayNumber *int64 `json:"display_number"`
 
 	// Id The event id the builder knows the page by.
 	Id openapi_types.UUID `json:"id"`
 
-	// LastSessionAt End of the event's last session, RFC 3339 UTC; null without sessions, or for an unpublished or deleted event.
+	// LastSessionAt End of the event's last session, RFC 3339 UTC, null without sessions or when public details are withheld.
 	LastSessionAt *time.Time `json:"last_session_at"`
 
-	// Name The event's name; null for an unpublished or deleted event.
+	// Name The event's name, null when public details are withheld.
 	Name *string `json:"name"`
 
 	// RemovedAt When the event left the list, RFC 3339 UTC.
 	RemovedAt time.Time `json:"removed_at"`
 
-	// Slug The event's page address; null when none was assigned, or for an unpublished or deleted event.
+	// Slug The event's page address, null when unassigned or public details are withheld.
 	Slug *string `json:"slug"`
 
 	// Status Why the event left the list: `unpublished` (the publication to
@@ -29005,9 +29019,10 @@ type UpdateEventRequestVisibility string
 type UpdateEventStatusRequest struct {
 	// Status Target status. Allowed transitions:
 	//
-	//   draft     → published, cancelled
-	//   published → cancelled, archived
+	//   draft     → published, cancelled, archived
+	//   published → draft, cancelled, archived
 	//   cancelled → archived
+	//   archived  → no further transitions
 	//
 	// Re-applying the same status is a no-op (200). Any other
 	// combination is rejected with HTTP 422 and
@@ -29017,9 +29032,10 @@ type UpdateEventStatusRequest struct {
 
 // UpdateEventStatusRequestStatus Target status. Allowed transitions:
 //
-//	draft     → published, cancelled
-//	published → cancelled, archived
+//	draft     → published, cancelled, archived
+//	published → draft, cancelled, archived
 //	cancelled → archived
+//	archived  → no further transitions
 //
 // Re-applying the same status is a no-op (200). Any other
 // combination is rejected with HTTP 422 and

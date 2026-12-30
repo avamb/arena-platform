@@ -164,7 +164,7 @@ func TestScreenHelp_LinesAreTheVisibleButtons(t *testing.T) {
 		{"edit, no sales rights, seated dates", b.cardGroupItems("en", agent, ev, cardGroupEdit, cardFacts{Status: "published", SalesState: "on_sale", Dates: 2, Seated: 2}),
 			[]string{"ge.edit", "ge.sessions", "ge.materials", "ge.sample"}},
 		{"promotion, owner", b.cardGroupItems("en", owner, ev, cardGroupPromo, onSale), []string{"gp.promo", "gp.invite", "gp.links", "gp.referral"}},
-		{"more, draft", b.cardGroupItems("en", owner, ev, cardGroupMore, draft), []string{"gm.copy", "gm.publish", "gm.delete"}},
+		{"more, draft", b.cardGroupItems("en", owner, ev, cardGroupMore, draft), []string{"gm.copy", "gm.publish", "gm.archive", "gm.delete"}},
 		{"more, on sale", b.cardGroupItems("en", manager, ev, cardGroupMore, onSale), []string{"gm.copy", "gm.off", "gm.archive", "gm.delete"}},
 		{"more, no sales rights", b.cardGroupItems("en", agent, ev, cardGroupMore, onSale), []string{"gm.copy"}},
 		{"orders, owner", b.ordersSectionItems(ctx, "en", owner, ""), []string{"so.orders", "so.refunds", "so.disputes"}},

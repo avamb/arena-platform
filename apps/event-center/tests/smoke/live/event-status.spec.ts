@@ -132,6 +132,7 @@ test.describe("event status (live)", () => {
       await page.getByTestId("event-off-dialog-submit").click();
       await expect(page.getByTestId("event-status-done")).toContainText("off sale");
       await expect(page.getByTestId("event-status-current")).toContainText("Draft");
+      await expect(page.getByTestId("event-status-archive")).toBeVisible();
       expect((await mustList(request, role, TOGGLE)).status, "the server took it off sale").toBe("draft");
       expect(writes).toEqual([`POST /v1/organizations/${env.org_id}/events/${event.id}/status`]);
 
@@ -231,7 +232,7 @@ test.describe("event status (live)", () => {
 
     await page.getByTestId("event-delete-archive-instead").click();
     await expect(page.getByTestId("event-archive-dialog")).toContainText("This step is permanent");
-    await expect(page.getByTestId("event-archive-dialog")).toContainText("Sold tickets stay valid");
+    await expect(page.getByTestId("event-archive-dialog")).toContainText("If tickets have already been sold, they stay valid");
     await page.getByTestId("event-archive-dialog-submit").click();
     await expect(page.getByTestId("event-status-done")).toContainText("in the archive");
     await expect(page.getByTestId("event-status-current")).toContainText("Archived");

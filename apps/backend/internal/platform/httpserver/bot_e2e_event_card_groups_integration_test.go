@@ -188,12 +188,12 @@ func TestBotE2E_EventCardGroups(t *testing.T) {
 		}
 	}
 	_, labels = cardShot(t, owner, "ГРУППА «Ещё» (черновик)", g(draft, "m"), "Скопируйте мероприятие")
-	for _, w := range []string{"Повторить как новый", "Опубликовать", "Удалить"} {
+	for _, w := range []string{"Повторить как новый", "Опубликовать", "В архив", "Удалить"} {
 		if !hasLabel(labels, w) {
 			t.Errorf("group More (draft) lacks %q: %v", w, labels)
 		}
 	}
-	if hasLabel(labels, "В архив") || hasLabel(labels, "Снять с продажи") {
+	if hasLabel(labels, "Снять с продажи") {
 		t.Errorf("group More (draft) offers what a draft cannot do: %v", labels)
 	}
 	// "Back" from a group is the card, and the events dialog is still on the card.

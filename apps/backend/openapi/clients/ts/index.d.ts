@@ -4491,7 +4491,10 @@ export interface paths {
         /**
          * Transition an event to a new lifecycle status
          * @description Validates and applies a status transition according to the event
-         *     lifecycle (draft → published → cancelled|archived). A published event
+         *     lifecycle. A draft or published event may be cancelled or archived.
+         *     A cancelled event can only be archived. Archiving is final and leaves
+         *     sessions, orders, tickets and payments in progress unchanged. It does
+         *     not notify buyers. A draft can be published, and a published event
          *     may also go back to `draft`: that is "take off sale". The event leaves
          *     every public surface and the sites are told, while its sessions, orders
          *     and sold tickets stay exactly as they are, and publishing it again
@@ -24805,6 +24808,21 @@ export interface components {
          *     reason and channel.
          */
         OrderDetail: components["schemas"]["OrderSummary"] & {
+            /**
+             * Format: int64
+             * @description Succeeded refunds of this ticket order in its currency, in minor units.
+             *     Includes external refunds. Excludes referral cashback, refunds assigned
+             *     to goods and extra payments returned outside the order. An unallocated
+             *     dashboard refund on a mixed payment counts toward tickets.
+             *     Zero means none. Both sums are null if the lookup fails.
+             */
+            refunded_minor: number | null;
+            /**
+             * Format: int64
+             * @description Successful referral cashback on this ticket order in minor units of
+             *     its currency. Zero means none. Null when refunded_minor is null.
+             */
+            referral_cashback_minor: number | null;
             /** @description Name of the event the order's session belongs to. Present even when the session was cancelled (soft-deleted). */
             event_name: string;
             /**
@@ -27748,8 +27766,9 @@ export interface components {
          *     mirror the trigger-maintained cache over the event's active,
          *     non-cancelled sessions and are null for an event with no sessions;
          *     `venue_names` lists the distinct venues of those sessions.
-         *     Lifecycle: draft → published → cancelled|archived (see the status
-         *     transition rules on POST /v1/organizations/{org_id}/events/{id}/status).
+         *     Draft and published events may move between those states or be
+         *     cancelled or archived. A cancelled event may only be archived.
+         *     Archived is final (see POST /v1/organizations/{org_id}/events/{id}/status).
          *     The `name` and `description` fields are locale-resolved per the
          *     request's Accept-Language header / ?lang= query parameter.
          */
@@ -30854,9 +30873,10 @@ export interface components {
             /**
              * @description Target status. Allowed transitions:
              *
-             *       draft     → published, cancelled
-             *       published → cancelled, archived
+             *       draft     → published, cancelled, archived
+             *       published → draft, cancelled, archived
              *       cancelled → archived
+             *       archived  → no further transitions
              *
              *     Re-applying the same status is a no-op (200). Any other
              *     combination is rejected with HTTP 422 and
@@ -35230,9 +35250,9 @@ export interface components {
         };
         /**
          * @description An event that left a public feed token's list (spec 62 §6.1, item P-6).
-         *     One item per event. An `unpublished` or `deleted` event carries only
-         *     `id`, `status` and `removed_at`: `name`, `slug`, `display_number` and
-         *     `last_session_at` are null for it.
+         *     One item per event. Only cancelled or archived events with a recorded
+         *     transition into or out of published can include public details.
+         *     All others carry only `id`, `status` and `removed_at`. Other fields are null.
          */
         PublicFeedRemovedEvent: {
             /**
@@ -35242,12 +35262,12 @@ export interface components {
             id: string;
             /**
              * Format: int64
-             * @description The event's display number; null for an unpublished or deleted event.
+             * @description The event's display number, null when public details are withheld.
              */
             display_number?: number | null;
-            /** @description The event's name; null for an unpublished or deleted event. */
+            /** @description The event's name, null when public details are withheld. */
             name?: string | null;
-            /** @description The event's page address; null when none was assigned, or for an unpublished or deleted event. */
+            /** @description The event's page address, null when unassigned or public details are withheld. */
             slug?: string | null;
             /**
              * @description Why the event left the list: `unpublished` (the publication to
@@ -35263,7 +35283,7 @@ export interface components {
             removed_at: string;
             /**
              * Format: date-time
-             * @description End of the event's last session, RFC 3339 UTC; null without sessions, or for an unpublished or deleted event.
+             * @description End of the event's last session, RFC 3339 UTC, null without sessions or when public details are withheld.
              */
             last_session_at?: string | null;
         };

@@ -14,7 +14,7 @@ export const EVENT_STATUSES = ["draft", "published", "cancelled", "archived"] as
 export type EventStatus = (typeof EVENT_STATUSES)[number];
 
 export const EVENT_TRANSITIONS: Record<EventStatus, readonly EventStatus[]> = {
-  draft: ["published", "cancelled"],
+  draft: ["published", "cancelled", "archived"],
   published: ["draft", "cancelled", "archived"],
   cancelled: ["archived"],
   archived: [],

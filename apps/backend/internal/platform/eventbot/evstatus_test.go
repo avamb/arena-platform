@@ -26,7 +26,7 @@ func TestEventStatusRows_FollowTheLifecycleAndTheRole(t *testing.T) {
 		status string
 		want   []string
 	}{
-		{"draft", []string{act("pub"), act("del")}},
+		{"draft", []string{act("pub"), act("arc"), act("del")}},
 		{"published", []string{act("off"), act("arc"), act("del")}},
 		{"cancelled", []string{act("arc"), act("del")}},
 		{"archived", []string{act("del")}},
@@ -95,6 +95,17 @@ func TestEvsScreensRenderInEveryLanguage(t *testing.T) {
 			if got == "" || got == key || strings.Contains(got, "<no value>") {
 				t.Errorf("%s: %s rendered %q", loc, key, got)
 			}
+		}
+		archive := map[string][3]string{
+			"en": {"will not see", "If tickets have already been sold", "cannot restore"},
+			"ru": {"не увидят", "Если билеты уже проданы", "Вернуть мероприятие из архива нельзя"},
+			"uk": {"не побачать", "Якщо квитки вже продано", "Повернути захід з архіву не можна"},
+			"es": {"no verán", "Si ya se han vendido entradas", "No se puede recuperar"},
+		}[loc]
+		ask := b.texts.T(loc, "bot.evs.archive_ask", args)
+		help := b.texts.T(loc, "bot.hp.i.gm.archive", nil)
+		if !strings.Contains(ask, archive[0]) || !strings.Contains(ask, archive[1]) || !strings.Contains(help, archive[2]) {
+			t.Errorf("%s: archive question or help: %s / %s", loc, ask, help)
 		}
 		for _, key := range []string{"bot.evs.off_ask", "bot.evs.archive_ask", "bot.evs.off_done", "bot.evs.archived_done"} {
 			if !strings.Contains(b.texts.T(loc, key, args), valid[loc]) {

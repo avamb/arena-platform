@@ -113,6 +113,9 @@ type fakeDB struct {
 	orderFound bool
 	orderVals  []any
 	realOrgID  uuid.UUID
+	refunded   int64
+	cashback   int64
+	refundErr  error
 
 	itemRows  [][]any
 	eventRows [][]any
@@ -160,6 +163,11 @@ func (f *fakeDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 		return &fakeRow{err: pgx.ErrNoRows}
 	case strings.Contains(sql, "-- name: GetOrderReferralCode"):
 		return &fakeRow{err: pgx.ErrNoRows}
+	case strings.Contains(sql, "-- name: OrderRefundTotals"):
+		if args[0] != f.orderVals[0] || args[1] != f.realOrgID {
+			return &fakeRow{err: pgx.ErrNoRows}
+		}
+		return &fakeRow{vals: []any{f.refunded, f.cashback}, err: f.refundErr}
 	case strings.Contains(sql, "-- name: GetOrderEventFacts"):
 		// 0-2: event name, session start, venue zone; same org predicate.
 		orgID, _ := args[1].(uuid.UUID)
@@ -338,6 +346,46 @@ func TestHandleGet_NotFound(t *testing.T) {
 
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestHandleGet_RefundedMinor(t *testing.T) {
+	org, order := uuid.New(), uuid.New()
+	db := &fakeDB{
+		orderFound: true, realOrgID: org,
+		orderVals: newOrderVals(order, 2000000001, org, uuid.New(), uuid.New(), uuid.New(),
+			uuid.New(), uuid.New(), "paid", "EUR", 1010, time.Now().UTC()),
+	}
+	h := testHandler(db)
+	for _, tc := range []struct {
+		amount int64
+		err    error
+		want   any
+	}{
+		{0, nil, float64(0)},
+		{505, nil, float64(505)},
+		{1010, nil, float64(1010)},
+		{0, errors.New("lookup failed"), nil},
+	} {
+		db.refunded, db.cashback, db.refundErr = tc.amount, 37, tc.err
+		r := chiRequest(http.MethodGet, "/v1/organizations/"+org.String()+"/orders/"+order.String(),
+			map[string]string{"org_id": org.String(), "id": order.String()})
+		w := httptest.NewRecorder()
+		h.HandleGet(w, r)
+		var body map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("order: %d %s", w.Code, w.Body)
+		}
+		var wantCashback any
+		if tc.err == nil {
+			wantCashback = float64(db.cashback)
+		}
+		if got, ok := body["referral_cashback_minor"]; !ok || got != wantCashback {
+			t.Errorf("cashback = %v (present %t), want %v", got, ok, wantCashback)
+		}
+		if got, ok := body["refunded_minor"]; !ok || got != tc.want || body["total"] != float64(1010) {
+			t.Errorf("refunded_minor = %v (present %t), want %v, total = %v", got, ok, tc.want, body["total"])
+		}
 	}
 }
 

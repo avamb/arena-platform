@@ -244,6 +244,41 @@ func evDetail(m map[string]any, key string) float64 {
 	return -1
 }
 
+func TestEventStatusHTTP_ArchivedDraftInFeed(t *testing.T) {
+	f := newEvStatusFixture(t)
+	// Both are bound to the feed and have scheduled sessions. Only the
+	// second was public, as after an import without a publish status audit.
+	draft, _ := f.event("draft")
+	previous, _ := f.event("published")
+	if st, body := f.do(f.key, http.MethodPost, f.base(previous)+"/status", `{"status":"draft"}`); st != http.StatusOK {
+		t.Fatalf("take off sale: %d %v", st, body)
+	}
+	for _, id := range []uuid.UUID{draft, previous} {
+		if st, body := f.do(f.key, http.MethodPost, f.base(id)+"/status", `{"status":"archived"}`); st != http.StatusOK {
+			t.Fatalf("archive: %d %v", st, body)
+		}
+	}
+	st, body := f.do("", http.MethodGet, "/v1/public/feeds/"+f.feed+"/events?include_removed=true", "")
+	removed, _ := body["removed_events"].([]any)
+	if st != http.StatusOK || len(removed) != 2 {
+		t.Fatalf("removed events: %d %v", st, body)
+	}
+	byID := map[any]map[string]any{}
+	for _, item := range removed {
+		row := item.(map[string]any)
+		byID[row["id"]] = row
+		if row["status"] != "archived" || row["removed_at"] == nil {
+			t.Errorf("missing archive status or time: %v", row)
+		}
+	}
+	if r := byID[draft.String()]; r == nil || r["name"] != nil || r["slug"] != nil || r["display_number"] != nil || r["last_session_at"] != nil {
+		t.Errorf("never published: %v", r)
+	}
+	if r := byID[previous.String()]; r["name"] != "EV published "+f.suffix || r["slug"] == nil {
+		t.Errorf("previously published: %v", r)
+	}
+}
+
 // publish -> take off sale -> publish again -> archive: each real move is
 // audited, a repeat is a silent no-op, sold tickets and the event's
 // publications are never touched, and the feed shows the event only while it
@@ -295,10 +330,18 @@ func TestEventStatusHTTP_Lifecycle_AuditedAndSalesUntouched(t *testing.T) {
 		t.Error("publishing again restores the feed")
 	}
 
-	// A draft cannot be archived; a published event can, and it is final.
-	other, _ := f.event("draft")
-	if st, body := f.do(f.key, http.MethodPost, f.base(other)+"/status", `{"status":"archived"}`); st != http.StatusUnprocessableEntity || evCode(body) != "event.invalid_transition" {
-		t.Errorf("draft -> archived: %d %v", st, body)
+	// A draft can be archived directly, without scheduling its draft date.
+	other, date := f.event("draft")
+	f.exec(`UPDATE sessions SET status = 'draft' WHERE id = $1`, date)
+	if st, body := f.do(f.key, http.MethodPost, f.base(other)+"/status", `{"status":"archived"}`); st != http.StatusOK || f.status(other) != "archived" {
+		t.Fatalf("draft -> archived: %d %v", st, body)
+	}
+	var status string
+	if err := f.pool.QueryRow(context.Background(), `SELECT status FROM sessions WHERE id = $1`, date).Scan(&status); err != nil || status != "draft" {
+		t.Errorf("date after archive = %q, err = %v", status, err)
+	}
+	if got := strings.Join(f.auditMoves(other), ","); got != "draft>archived" {
+		t.Errorf("unexpected draft archive audit: %s", got)
 	}
 	if st, body := post("archived"); st != http.StatusOK {
 		t.Fatalf("archive: %d %v", st, body)
@@ -361,6 +404,9 @@ func TestEventDeleteHTTP_GuardAndImpact(t *testing.T) {
 		ev, sess := f.event("published")
 		f.sell(ev, sess, paidStatus, true)
 		f.sell(ev, sess, paidStatus, false)
+		if st, body = f.do(f.key, http.MethodPost, f.base(ev)+"/status", `{"status":"draft"}`); st != http.StatusOK {
+			t.Fatalf("take off sale: %d %v", st, body)
+		}
 		st, body = f.do(f.key, http.MethodGet, f.base(ev)+"/delete-impact", "")
 		if st != http.StatusOK || body["can_delete"] != false || body["blocked"] != "has_paid_orders" || body["paid_orders"] != float64(2) || body["tickets"] != float64(1) || body["can_archive"] != true {
 			t.Errorf("%s: impact = %d %v", paidStatus, st, body)
@@ -372,7 +418,7 @@ func TestEventDeleteHTTP_GuardAndImpact(t *testing.T) {
 		if evDetail(body, "paid_orders") != 2 || evDetail(body, "tickets") != 1 || evDetail(body, "sessions") != 1 {
 			t.Errorf("%s: the 409 must carry the counts: %v", paidStatus, body)
 		}
-		if f.deleted(ev) || f.status(ev) != "published" {
+		if f.deleted(ev) || f.status(ev) != "draft" {
 			t.Errorf("%s: a refused delete must change nothing", paidStatus)
 		}
 		// Archive stays possible, and an archived event with sales still cannot be deleted.

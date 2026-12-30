@@ -98,7 +98,7 @@ test.describe("5-1 event status (mock)", () => {
 
   test("delete of a sold event is refused with the numbers and the archive is offered", async ({ page }) => {
     await mockApi(page);
-    const state = await mockStatus(page, { impact: { sessions: 2, paid_orders: 3, tickets: 5 } });
+    const state = await mockStatus(page, { status: "draft", impact: { sessions: 2, paid_orders: 3, tickets: 5 } });
     await open(page);
     await page.getByTestId("event-status-delete").click();
     await expect(page.getByTestId("dry-run-blocked")).toContainText("paid orders: 3, tickets: 5");

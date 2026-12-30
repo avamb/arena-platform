@@ -30,7 +30,7 @@ function json(route: Route, status: number, body: unknown) {
 }
 
 const FORWARD: Record<string, string[]> = {
-  draft: ["published", "cancelled"],
+  draft: ["published", "cancelled", "archived"],
   published: ["draft", "cancelled", "archived"],
   cancelled: ["archived"],
   archived: [],

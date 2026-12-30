@@ -2368,7 +2368,7 @@ other = "⏸ <b>Take «{{.Name}}» off sale?</b>\n\nThe event is removed from yo
 other = "✔ Yes, take off sale"
 
 ["bot.evs.archive_ask"]
-other = "🗄 <b>Archive «{{.Name}}»?</b>\n\nSales stop and the event moves to the archive.\n\n<b>Sold tickets stay valid</b>: buyers keep them. The platform does not refund or cancel any ticket. You cannot put an archived event on sale again."
+other = "🗄 <b>Archive «{{.Name}}»?</b>\n\nBuyers will not see the event or be able to buy tickets.\n\n<b>If tickets have already been sold, they stay valid.</b> You cannot restore an archived event."
 
 ["bot.evs.archive_yes_btn"]
 other = "✔ Yes, archive"
@@ -7825,7 +7825,7 @@ other = "Publish the event so that buyers can buy tickets."
 other = "Stop the sale and keep the sold tickets valid."
 
 ["bot.hp.i.gm.archive"]
-other = "Move the event to the archive."
+other = "Move the event to the archive. You cannot restore it."
 
 ["bot.hp.i.gm.delete"]
 other = "Delete the event after you confirm."

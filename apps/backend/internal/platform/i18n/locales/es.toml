@@ -2193,7 +2193,7 @@ other = "⏸ <b>¿Retirar «{{.Name}}» de la venta?</b>\n\nEl evento desaparece
 other = "✔ Sí, retirar de la venta"
 
 ["bot.evs.archive_ask"]
-other = "🗄 <b>¿Archivar «{{.Name}}»?</b>\n\nLa venta se detiene y el evento pasa al archivo.\n\n<b>Las entradas ya vendidas siguen siendo válidas</b>: los compradores las conservan y no se devuelve ni se anula nada. Un evento archivado no se puede volver a poner a la venta."
+other = "🗄 <b>¿Archivar «{{.Name}}»?</b>\n\nLos compradores no verán el evento ni podrán comprar entradas.\n\n<b>Si ya se han vendido entradas, siguen siendo válidas.</b> No se puede recuperar un evento archivado."
 
 ["bot.evs.archive_yes_btn"]
 other = "✔ Sí, archivar"
@@ -7649,7 +7649,7 @@ other = "Publica el evento para que los compradores puedan comprar entradas."
 other = "Detiene la venta y las entradas vendidas siguen siendo válidas."
 
 ["bot.hp.i.gm.archive"]
-other = "Mueve el evento al archivo."
+other = "Mueve el evento al archivo. No se puede recuperar."
 
 ["bot.hp.i.gm.delete"]
 other = "Elimina el evento después de que lo confirmes."

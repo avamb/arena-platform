@@ -32,7 +32,7 @@
  *
  * Status transitions (event lifecycle):
  *
- *   draft     → published, cancelled
+ *   draft     → published, cancelled, archived
  *   published → cancelled, archived
  *   cancelled → archived
  *
@@ -622,7 +622,7 @@ export function isEventVisibility(value: string): value is EventVisibility {
 export function allowedTransitions(status: EventStatus): readonly EventStatus[] {
   switch (status) {
     case "draft":
-      return ["published", "cancelled"];
+      return ["published", "cancelled", "archived"];
     case "published":
       return ["cancelled", "archived"];
     case "cancelled":
