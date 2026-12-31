@@ -21,12 +21,15 @@
 package httpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -34,6 +37,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/opswatchdog"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 )
 
 // moneyChecksCleanup removes what the late-payment and refund paths write for
@@ -407,4 +411,131 @@ func TestMoneyChecks_RefundEventBeforeSuccess(t *testing.T) {
 		t.Fatalf("state after the replay: %+v", again)
 	}
 	requireManualReviewAlert(t, ctx, pool, pi.ID, csID, "refunded_before_payment")
+}
+
+func TestMoneyChecks_RefundEventWhileSuccessWaitsForChargeLock(t *testing.T) {
+	pool := integrationPool(t)
+	f := newHostedOrgFixture(t, t.Context(), pool, "mcrefundrace")
+	defer f.cleanup()
+	defer moneyChecksCleanup(pool, f.orgID)()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	stub := newStubStripe(t)
+	srv := buildHostedCheckoutServer(t, pool, stub.baseURL())
+	csID, total, providerID := startHostedCheckout(t, ctx, srv, f)
+	pi, err := gen.New(pool).GetPaymentIntentByProviderID(ctx, providerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pi.ProviderChargeRef != nil || pi.HostedCheckoutURL == nil || pi.State != "created" {
+		t.Fatalf("Stripe checkout before success: charge=%v page=%v state=%q", pi.ProviderChargeRef, pi.HostedCheckoutURL, pi.State)
+	}
+
+	chargeRef := "pi_mcrefundrace_" + uuid.NewString()
+	refundID := "re_mcrefundrace_" + uuid.NewString()
+	stub.sessionPI = chargeRef
+	stub.setRefund(refundID, "succeeded", int(total), "eur", chargeRef)
+	paidEvent := stripeSessionCompletedWithAmount(providerID, chargeRef, total, "eur")
+	refundEvent := rbiStripeRefundEvent(refundID, chargeRef, total)
+	post := func(body []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, f.configWebhookPath(), bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Stripe-Signature", signStripe(f.webhookSecret, body))
+		rec := httptest.NewRecorder()
+		srv.router.ServeHTTP(rec, req)
+		return rec
+	}
+	start := func(body []byte) <-chan *httptest.ResponseRecorder {
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() { done <- post(body) }()
+		return done
+	}
+	blocker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		rollbackCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		_ = blocker.Rollback(rollbackCtx)
+	}()
+	if err := refunds.LockEarlyRefundCharge(ctx, blocker, f.orgID, "stripe", chargeRef); err != nil {
+		t.Fatal(err)
+	}
+	blockerPID := int32(blocker.Conn().PgConn().PID())
+	waiting := func(n int, stage string, done <-chan *httptest.ResponseRecorder) {
+		t.Helper()
+		tick := time.NewTicker(5 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			var count int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'
+				  AND $1 = ANY(pg_blocking_pids(pid))`, blockerPID).Scan(&count); err != nil {
+				t.Fatalf("waiting for %s at the charge lock: %v", stage, err)
+			}
+			if count == n {
+				return
+			}
+			select {
+			case rec := <-done:
+				t.Fatalf("%s finished before waiting at the charge lock: %d %s", stage, rec.Code, rec.Body)
+			case <-ctx.Done():
+				t.Fatalf("waiting for %s at the charge lock (saw %d of %d): %v", stage, count, n, ctx.Err())
+			case <-tick.C:
+			}
+		}
+	}
+	paidDone := start(paidEvent)
+	waiting(1, "payment webhook", paidDone)
+	refundDone := start(refundEvent)
+	waiting(2, "refund webhook", refundDone)
+	if err := blocker.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	await := func(stage string, done <-chan *httptest.ResponseRecorder) *httptest.ResponseRecorder {
+		t.Helper()
+		select {
+		case rec := <-done:
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s = %d %s", stage, rec.Code, rec.Body)
+			}
+			return rec
+		case <-ctx.Done():
+			t.Fatalf("waiting for %s response: %v", stage, ctx.Err())
+			return nil
+		}
+	}
+	if rec := await("payment webhook", paidDone); !processed(t, rec.Body.Bytes()) {
+		t.Fatalf("payment webhook did not process the payment: %s", rec.Body)
+	}
+	await("refund webhook", refundDone)
+
+	assertRefund := func(stage string) {
+		t.Helper()
+		var all, confirmed, unmatched int
+		if err := pool.QueryRow(ctx, `SELECT count(*),
+			count(*) FILTER (WHERE payment_intent_id = $2 AND provider_refund_id = $3 AND state = 'succeeded' AND amount = $4),
+			(SELECT count(*) FROM early_provider_refunds WHERE org_id = $1 AND matched_payment_intent_id IS NULL)
+			FROM refunds WHERE org_id = $1`, f.orgID, pi.ID, refundID, total).Scan(&all, &confirmed, &unmatched); err != nil {
+			t.Fatal(err)
+		}
+		if all != 1 || confirmed != 1 || unmatched != 0 {
+			t.Fatalf("%s: refunds=%d confirmed full refunds linked to payment=%d unmatched early refunds=%d; want 1, 1, 0", stage, all, confirmed, unmatched)
+		}
+	}
+	assertRefund("first delivery")
+	if n := runIssueJobs(t, ctx, srv, csID); n != 1 {
+		t.Fatalf("ticket issuance jobs = %d; want 1", n)
+	}
+	var active int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM tickets
+		WHERE checkout_session_id = $1 AND status = 'active'`, csID).Scan(&active); err != nil || active != 0 {
+		t.Fatalf("active tickets after issuance = %d, err=%v; want 0", active, err)
+	}
+	if rec := post(refundEvent); rec.Code != http.StatusOK {
+		t.Fatalf("refund replay = %d %s", rec.Code, rec.Body)
+	}
+	assertRefund("replay")
 }

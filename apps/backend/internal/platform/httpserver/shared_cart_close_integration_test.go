@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/holdclose"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hfeed"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/horders"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
@@ -470,6 +472,123 @@ func TestCloseLinkedShopExpiredAllPayPageReleasesStockAfterReadBack(t *testing.T
 		t.Fatal(err)
 	}
 	assertLinkedShopHold(t, pool, id, shop.StatusCancelled, 1)
+}
+
+func TestCloseLinkedShopStaleAllPayUnpaidReadBackDoesNotUndoWebhook(t *testing.T) {
+	pool := integrationPool(t)
+	c := newGoodsCart(t, pool, false)
+	id, _ := startLinkedShopForCloseTest(t, c.f, c.srv, c.variant, 1)
+	c.age(t, pool, id)
+	shopCartExec(t, pool, `UPDATE payment_intents SET page_expires_at = now() - interval '30 minutes'
+		WHERE checkout_session_id = $1`, id)
+	assertLinkedShopHold(t, pool, id, shop.StatusPendingPayment, 0)
+	assertLinkedAvailable(t, gen.New(pool), c.f, c.variant, 3)
+	if held := heldOf(t, t.Context(), pool, c.f.sessionID); held != 1 {
+		t.Fatalf("held places before payment = %d; want 1", held)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	pis, err := gen.New(pool).ListPaymentIntentsByCheckout(ctx, id)
+	if err != nil || len(pis) != 1 || pis[0].ProviderPaymentID == nil || pis[0].State != "created" {
+		t.Fatalf("expected one open AllPay payment with a provider reference: count=%d err=%v", len(pis), err)
+	}
+	pi := pis[0]
+	r := testPaymentRecoverer(pool, c.srv, c.stub)
+	store := &pausedAllPayUnpaidStore{
+		PaymentRecoverStore:   r.Store,
+		UnsettledPaymentStore: r.Store.(hfeed.UnsettledPaymentStore),
+		intentID:              pi.ID,
+		atWrite:               make(chan struct{}),
+		resume:                make(chan struct{}),
+	}
+	r.Store = store
+	type reconcileResult struct {
+		stats hfeed.ReconcileStats
+		err   error
+	}
+	done := make(chan reconcileResult, 1)
+	go func() {
+		stats, err := r.ReconcileUnsettledPayments(ctx, 1000)
+		done <- reconcileResult{stats, err}
+	}()
+	select {
+	case <-store.atWrite:
+	case result := <-done:
+		t.Fatalf("reconciliation returned before reaching the unpaid write: stats=%+v err=%v", result.stats, result.err)
+	case <-ctx.Done():
+		t.Fatalf("waiting for the unpaid write: %v", ctx.Err())
+	}
+
+	// The reconciliation already has the unpaid answer. Only the webhook's
+	// read-back now sees the provider's new paid state.
+	c.stub.markPaid(t, *pi.ProviderPaymentID)
+	hook := c.f.webhook(t, *pi.ProviderPaymentID, 1, pi.Amount, c.f.apiKey)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, c.f.configWebhookPath(), bytes.NewReader(hook))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	c.srv.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !processed(t, rec.Body.Bytes()) {
+		t.Fatalf("paid webhook = %d %s", rec.Code, rec.Body)
+	}
+	want := goodsFootprint{
+		Intent: "succeeded", Checkout: "completed", Tickets: "paid", Goods: "paid", GoodsPaid: true, GoodsBound: true,
+		Stock: 3, Available: 3, Moves: "reserve:-1 sale:-1", Events: "v1.shop.order.paid", IssueJobs: 1,
+	}
+	if got := goodsFootprintOf(t, pool, id, c.variant); got != want {
+		t.Fatalf("before the unpaid write\n got %+v\nwant %+v", got, want)
+	}
+	close(store.resume)
+	select {
+	case result := <-done:
+		if result.err != nil || store.changed || result.stats != (hfeed.ReconcileStats{Asked: 1}) {
+			t.Errorf("stale unpaid write: changed=%t stats=%+v err=%v; want zero rows changed", store.changed, result.stats, result.err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("waiting for reconciliation to finish: %v", ctx.Err())
+	}
+	if got := goodsFootprintOf(t, pool, id, c.variant); got != want {
+		t.Fatalf("after the unpaid write\n got %+v\nwant %+v", got, want)
+	}
+	if n := runIssueJobs(t, ctx, c.srv, id); n != 1 {
+		t.Fatalf("ticket issuance jobs = %d; want 1", n)
+	}
+	var tickets, active, sales int
+	if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE status = 'active' AND NOT review_hold),
+		(SELECT count(*) FROM shop_stock_moves m JOIN shop_orders so ON so.id = m.order_id
+		 WHERE so.checkout_session_id = $1 AND m.variant_id = $2 AND m.reason = 'sale')
+		FROM tickets WHERE checkout_session_id = $1`, id, c.variant).Scan(&tickets, &active, &sales); err != nil {
+		t.Fatal(err)
+	}
+	if tickets != 1 || active != 1 || sales != 1 {
+		t.Fatalf("after issuance: tickets=%d active=%d stock sale moves=%d; want 1, 1, 1", tickets, active, sales)
+	}
+}
+
+type pausedAllPayUnpaidStore struct {
+	hfeed.PaymentRecoverStore
+	hfeed.UnsettledPaymentStore
+	intentID uuid.UUID
+	atWrite  chan struct{}
+	resume   chan struct{}
+	changed  bool
+}
+
+// Use the real candidate query but keep this pass on the fixture's payment.
+func (s *pausedAllPayUnpaidStore) ListUnsettledHostedPayments(ctx context.Context, provider string, createdBefore, checkedBefore, holdEndedAfter time.Time, limit int32) ([]gen.UnsettledHostedPaymentRow, error) {
+	rows, err := s.UnsettledPaymentStore.ListUnsettledHostedPayments(ctx, provider, createdBefore, checkedBefore, holdEndedAfter, limit)
+	return slices.DeleteFunc(rows, func(row gen.UnsettledHostedPaymentRow) bool { return row.PaymentIntentID != s.intentID }), err
+}
+
+func (s *pausedAllPayUnpaidStore) MarkAllPayAttemptExpiredUnpaid(ctx context.Context, id uuid.UUID, expiry *time.Time) (bool, error) {
+	close(s.atWrite)
+	select {
+	case <-s.resume:
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	changed, err := s.UnsettledPaymentStore.MarkAllPayAttemptExpiredUnpaid(ctx, id, expiry)
+	s.changed = changed
+	return changed, err
 }
 
 // Restrict the real candidate query to this test's checkout. The worker's
